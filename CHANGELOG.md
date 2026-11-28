@@ -4,6 +4,8 @@
 
 - **Fix: calls to a pi tool by its bare name no longer fail silently** — Claude Code serves pi's tools as `mcp__custom-tools__<name>` and rejects a bare `tower_reply` with a generic "No such tool available", so some runs never found the right name. The system prompt now states the naming rule (one prompt-cache rewrite per session on upgrade), the model's next request names the served tool (a `PostToolBatch` hook, the only one Claude Code fires for such a call), and pi gets a warning. Covered by `tests/unit-served-tool-names.mjs`.
 - **Fix: tools registered while a query is parked reach Claude Code at the next tool result** — a query served the tool set it started with, so tools an extension added after a session recovery failed with "No such tool available" until the next user prompt. A tool result that arrives with a different set of tool names now starts a fresh query; the live query is never changed mid-turn. Covered by `tests/unit-served-tool-names.mjs`.
+- **Fix: extensions can call claude-bridge models directly through pi-ai (#268)** — Tools like `session_query` that call pi-ai's `complete()` no longer fail with `No API provider registered for api: claude-bridge`. These one-shot calls run in their own Claude Code process and leave the conversation's session alone; calls with tools or history are not supported. Thanks @james-tindal.
+- **Fix: one-off calls report token usage** — Compaction and branch summaries and direct pi-ai calls no longer report zero tokens and cost.
 
 ## 0.13.1 — 2026-11-27
 
