@@ -55,3 +55,11 @@ export function servedNameHintHook(servedToPi: ReadonlyMap<string, string>): Hoo
 		return hint ? { hookSpecificOutput: { hookEventName: "PostToolBatch", additionalContext: hint } } : {};
 	};
 }
+
+/** Whether pi's current tools are the ones a query serves: the same names, in any
+ *  order. A description or schema change alone does not count, since the model can
+ *  still call every tool it is offered. */
+export function sameToolNames(served: readonly string[], current: readonly string[]): boolean {
+	const set = new Set(served);
+	return set.size === new Set(current).size && current.every((name) => set.has(name));
+}

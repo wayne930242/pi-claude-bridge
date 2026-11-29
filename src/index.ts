@@ -24,7 +24,7 @@ import { makePromptStream, userMessage, type PromptStream } from "./prompt-strea
 import { claudeCodeSettings, globalConfigPath, loadConfig, type Config } from "./config.js";
 import { collectCarriedAttachments } from "./attachments.js";
 import { createToolServer } from "./mcp-server.js";
-import { servedNameForBareCall, servedNameHintHook, withServedToolNamesRule } from "./served-tool-names.js";
+import { sameToolNames, servedNameForBareCall, servedNameHintHook, withServedToolNamesRule } from "./served-tool-names.js";
 import { nonSystemMessages, toBridgeContext } from "./transcript.js";
 import { forgetSessionCwd, rememberSessionCwd, rememberSummarySession, sessionCwdFor, summarySessionFor } from "./session-cwd.js";
 import { updateUsage, type SdkUsage } from "./usage.js";
@@ -1824,6 +1824,12 @@ const CONTINUE_AFTER_RESUME_PROMPT =
 	"[Your session was interrupted and resumed. What precedes this ends with the tool result "
 	+ "you were waiting for. Continue the task from there.]";
 
+/** The prompt a tool result is opened with when pi's tools changed while the query
+ *  was parked on it, so a fresh query took over to serve the new set. */
+const CONTINUE_AFTER_TOOLS_CHANGED_PROMPT =
+	"[The tools available to you changed. What precedes this ends with the tool result "
+	+ "you were waiting for. Continue the task from there.]";
+
 /** Drop a Claude Code query parked at a tool boundary whose conversation pi has
  *  since rewritten (/compact, tree navigation).
  *
@@ -1980,6 +1986,26 @@ function streamClaudeAgentSdk(model: Model<any>, context: Context, options?: Sim
 		activeQuery = activeQueryContexts.size > 0;
 	}
 
+	// pi's tool set changed while this query sat parked at a tool boundary: an
+	// extension registered tools after the query started (pi-straw-boss joining a
+	// recovered session) or activated them from inside a tool call. A query serves the
+	// tools it started with, so the model would keep calling a stale set until the next
+	// user prompt. Take this turn boundary to start a fresh query with pi's current
+	// tools; it resumes the session and carries the tool result, the way a result with
+	// no parked query does. The live query is never changed under the model: that
+	// mid-turn refresh was dropped (25dc0e6).
+	let toolsChanged = false;
+	if (resultCtx && !sameToolNames(resultCtx.servedToolNames, (context.tools ?? []).map((tool) => tool.name))) {
+		const current = (context.tools ?? []).map((tool) => tool.name);
+		debug(`provider: tools changed under a parked query, starting a fresh one: served [${resultCtx.servedToolNames.join(",")}] → [${current.join(",")}]`);
+		traceEvent("route", { callId: traceCallId, route: "discard-tools-changed", queryId: resultCtx.traceQueryId, served: resultCtx.servedToolNames, current });
+		try { discardRewrittenQuery(resultCtx); }
+		catch (error) { return failBeforeQuery(error); }
+		resultCtx = undefined;
+		toolsChanged = true;
+		activeQuery = activeQueryContexts.size > 0;
+	}
+
 	const isReentrantUserQuery = activeQuery && lastMsgRole === "user" && allResults.length === 0;
 	if (isReentrantUserQuery) {
 		debug(`provider: active query user-only call treated as reentrant fresh query, ctx.msgs=${context.messages.length}`);
@@ -2100,7 +2126,7 @@ function streamClaudeAgentSdk(model: Model<any>, context: Context, options?: Sim
 			debug(`provider: continuing the turn after a rewritten history, ${context.messages.length} msgs rebuilt`);
 		}
 		if (unparkedToolResult && !promptText && !promptBlocks) {
-			promptText = CONTINUE_AFTER_RESUME_PROMPT;
+			promptText = toolsChanged ? CONTINUE_AFTER_TOOLS_CHANGED_PROMPT : CONTINUE_AFTER_RESUME_PROMPT;
 			debug(`provider: resuming the turn at a tool result with no parked query, ${context.messages.length} msgs`);
 		}
 
@@ -2139,6 +2165,7 @@ function streamClaudeAgentSdk(model: Model<any>, context: Context, options?: Sim
 			.catch((error) => debug(`provider: initial prompt push rejected:`, error));
 		queryCtx.promptStream = promptStream;
 		const mcpServers = buildMcpServers(mcpTools, queryCtx);
+		queryCtx.servedToolNames = mcpTools.map((tool) => tool.name);
 
 		// MCP auto-loading suppression: CC reads MCP servers from ~/.claude.json (top-level
 		// + per-project) and .mcp.json. Since pi executes tools (not CC), those are pure

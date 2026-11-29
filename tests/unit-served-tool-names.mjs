@@ -1,9 +1,12 @@
 // Real SDK and Claude Code against a local API stub: the names Claude Code serves
-// pi's tools under. The model sometimes calls a pi tool by its bare name
-// (`tower_reply`), which Claude Code does not serve: it serves
-// `mcp__custom-tools__tower_reply`. CC answers the call itself with "No such tool
-// available" and the call never reaches pi, so the model must learn the served
-// name from its next request.
+// pi's tools under, and the tool set a query serves.
+// - The model sometimes calls a pi tool by its bare name (`tower_reply`), which
+//   Claude Code does not serve: it serves `mcp__custom-tools__tower_reply`. CC
+//   answers the call itself with "No such tool available" and the call never
+//   reaches pi, so the model must learn the served name from its next request.
+// - A tool pi registers while a query sits parked on a tool result (an extension
+//   adding tools after a session recovery) must reach Claude Code at that turn
+//   boundary, not only at the next user prompt.
 import { it, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
@@ -108,7 +111,7 @@ function session(sid, responses) {
 		history.push({ role: "user", content: `again ${sid}`, timestamp: 1 });
 		assert.equal((await call(tools)).stopReason, "stop");
 	};
-	return { call, returnResults, nextPrompt, resultText };
+	return { call, returnResults, nextPrompt, resultText, history };
 }
 
 const lastSyncPath = (sid) => readFileSync(process.env.CLAUDE_BRIDGE_DEBUG_PATH, "utf8")
@@ -148,4 +151,53 @@ it("a served call gets no hint", { timeout: 60_000 }, async () => {
 	assert.equal((await s.call(tools)).stopReason, "stop");
 	assert.doesNotMatch(requests.at(-1).messages, /is served as/);
 	assert.equal(warnings.length, before);
+});
+
+it("a tool pi registers while the query is parked reaches Claude Code with the tool result", { timeout: 60_000 }, async () => {
+	const s = session("names-added", [["mcp__custom-tools__probe"]]);
+	const first = await s.call([tool("probe")]);
+	assert.equal(first.stopReason, "toolUse");
+	assert.ok(!requests.at(-1).tools.includes("mcp__custom-tools__extra"));
+	s.returnResults(first);
+	const added = [tool("probe"), tool("extra")];
+	assert.equal((await s.call(added)).stopReason, "stop");
+	const next = requests.at(-1);
+	assert.ok(next.tools.includes("mcp__custom-tools__extra"), `the request after the result still serves ${JSON.stringify(next.tools)}`);
+	assert.ok(next.messages.includes(s.resultText), "pi's result for probe is missing from the next request");
+	await s.nextPrompt(added);
+	assert.ok(requests.at(-1).tools.includes("mcp__custom-tools__extra"), "the next prompt lost the added tool");
+});
+
+// A resumed session does not replay the tools it was recorded with: the tools ride on
+// the query's MCP server, which every query builds fresh. Reuse, prefix-write and fork.
+it("a tool added between prompts reaches Claude Code on a reused session", { timeout: 60_000 }, async () => {
+	const s = session("names-between", []);
+	assert.equal((await s.call([tool("probe")])).stopReason, "stop");
+	await s.nextPrompt([tool("probe"), tool("extra")]);
+	assert.equal(lastSyncPath("names-between"), "syncResult: path=reuse");
+	assert.ok(requests.at(-1).tools.includes("mcp__custom-tools__extra"), `a reused session served ${JSON.stringify(requests.at(-1).tools)}`);
+});
+
+it("a tool added before a rewind reaches Claude Code on the forked session", { timeout: 60_000 }, async () => {
+	const s = session("names-fork", []);
+	const tools = [tool("probe")];
+	assert.equal((await s.call(tools)).stopReason, "stop");
+	await s.nextPrompt(tools);
+	await s.nextPrompt(tools);
+	// Rewind to the first answer, as pi's /tree does, and prompt from there with one more tool.
+	s.history.splice(2);
+	await s.nextPrompt([tool("probe"), tool("extra")]);
+	assert.match(lastSyncPath("names-fork"), /path=fork/);
+	assert.ok(requests.at(-1).tools.includes("mcp__custom-tools__extra"), `a forked session served ${JSON.stringify(requests.at(-1).tools)}`);
+});
+
+it("an unchanged tool set keeps the parked query", { timeout: 60_000 }, async () => {
+	const s = session("names-unchanged", [["mcp__custom-tools__probe"]]);
+	const tools = [tool("probe"), tool("extra")];
+	const first = await s.call(tools);
+	const launched = launches.length;
+	s.returnResults(first);
+	// Same names in another order: nothing the model can call changed.
+	assert.equal((await s.call([...tools].reverse())).stopReason, "stop");
+	assert.equal(launches.length, launched, "an unchanged tool set started a new query");
 });

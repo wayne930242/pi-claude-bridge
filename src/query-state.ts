@@ -77,6 +77,9 @@ export class QueryContext {
 	 *  answer calls pi got — pairing a result to its call is done by id from
 	 *  Claude's tools/call _meta, not from here. */
 	turnToolCallIds: string[] = [];
+	/** pi names of the tools this query's MCP server serves, fixed at query start. A tool
+	 *  result arriving with a different set starts a fresh query instead. */
+	servedToolNames: string[] = [];
 	/** Every tool call id pi has been handed over the query's turns: the calls of each
 	 *  stream the bridge ended on toolUse. With the current turn's tool calls it is the
 	 *  set of ids a result can still come back for. */
