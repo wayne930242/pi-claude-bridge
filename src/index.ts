@@ -418,8 +418,13 @@ async function runIsolatedSummary(
 		void sdkQuery?.interrupt().catch(() => {});
 		try { sdkQuery?.close(); } catch {}
 	};
+	const endAborted = () => {
+		debug(`${label}: aborted`);
+		endStream(stream, { type: "error", reason: "aborted", error: newAssistantOutput(model, "", "aborted", "Operation aborted") });
+	};
 
 	try {
+		if (options?.signal?.aborted) return endAborted();
 		const promptText = extractUserPrompt(context.messages);
 		if (!promptText) throw new Error("runIsolatedSummary: one-off summary without a user prompt (last message is not user?)");
 		const cwd = sessionCwdFor(summarySessionFor(options?.signal) ?? options?.sessionId);
@@ -481,12 +486,7 @@ async function runIsolatedSummary(
 			}
 		}
 
-		if (wasAborted) {
-			const output = newAssistantOutput(model, "", "aborted", "Operation aborted");
-			debug(`${label}: aborted`);
-			endStream(stream, { type: "error", reason: "aborted", error: output });
-			return;
-		}
+		if (wasAborted) return endAborted();
 
 		const text = finalText || assistantText;
 		if (errorText || !text.trim()) {
@@ -501,6 +501,8 @@ async function runIsolatedSummary(
 		if (usage) recordUsage(output, usage, model, null);
 		endStream(stream, { type: "done", reason: "stop", message: output });
 	} catch (err) {
+		// Closing the query on abort can reject the iteration.
+		if (wasAborted) return endAborted();
 		const msg = errorMessage(err);
 		debug("runIsolatedSummary threw; pushing terminal error", err);
 		endStream(stream, { type: "error", reason: "error", error: newAssistantOutput(model, "", "error", msg) });
