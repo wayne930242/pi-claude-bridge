@@ -24,6 +24,7 @@ import { makePromptStream, userMessage, type PromptStream } from "./prompt-strea
 import { claudeCodeSettings, globalConfigPath, loadConfig, type Config } from "./config.js";
 import { collectCarriedAttachments } from "./attachments.js";
 import { createToolServer } from "./mcp-server.js";
+import { servedNameForBareCall, servedNameHintHook, withServedToolNamesRule } from "./served-tool-names.js";
 import { nonSystemMessages, toBridgeContext } from "./transcript.js";
 import { forgetSessionCwd, rememberSessionCwd, rememberSummarySession, sessionCwdFor, summarySessionFor } from "./session-cwd.js";
 import { updateUsage, type SdkUsage } from "./usage.js";
@@ -721,17 +722,35 @@ export const __test = {
 
 // Provider path: the query runs with `tools: []`, so the only tools CC can
 // legitimately call are the pi tools we serve over MCP. Any other name is the
-// model hallucinating a builtin (`bash`, `Bash`, `Edit`, an MCP server we don't
-// serve). CC answers those itself with "No such tool available" and retries
-// inside the same query, never dispatching them to our MCP server — so a tool
-// call under such a name must not reach pi. Forwarding one ran a tool CC never
-// dispatched (real side effects) and, because the retry carries a fresh
-// tool_use id, left the handler for the retry with no result to release it:
-// pi's result arrived keyed to the dead id, and both sides deadlocked.
-// Names match exactly: CC dispatches only the name we serve, so a served name
-// in the wrong case is one of these too.
+// model calling a builtin (`bash`, `Bash`, `Edit`), an MCP server we don't serve,
+// or a pi tool by its bare name (`tower_reply`). CC answers those itself with
+// "No such tool available" and sends that back to the model inside the same
+// query, never dispatching them to our MCP server — so a tool call under such a
+// name must not reach pi. CC does not retry: the model may call again under the
+// served name, with a fresh tool_use id, or may repeat the wrong name until the
+// run ends (servedNameHintHook tells it the served name of a bare pi tool).
+// Forwarding one ran a tool CC never dispatched (real side effects) and, because
+// a retry carries a fresh tool_use id, left the handler for the retry with no
+// result to release it: pi's result arrived keyed to the dead id, and both sides
+// deadlocked. Names match exactly: CC dispatches only the name we serve, so a
+// served name in the wrong case is one of these too.
 function piToolNameFor(name: string, customToolNameToPi: Map<string, string>): string | undefined {
 	return customToolNameToPi.get(name);
+}
+
+/** A tool_use under a name we don't serve is skipped (see piToolNameFor). A bare pi
+ *  tool name is worth a warning: the model meant a tool pi has, and when it never
+ *  finds the served name the run fails with nothing in pi's transcript to show why. */
+function skipUnservedToolUse(name: string, id: string, where: string, customToolNameToPi: Map<string, string>): void {
+	const served = servedNameForBareCall(name, customToolNameToPi);
+	if (!served) {
+		debug(`${where}: skipping tool_use for unserved tool ${name} [${id}] — CC answers it with "No such tool available"`);
+		return;
+	}
+	const message = `the model called pi's tool by its bare name ${name} [${id}]; Claude Code serves it as ${served} and rejected the call. `
+		+ `The model is told the served name on its next request.`;
+	debug(`WARNING: ${where}: ${message}`);
+	piUI?.notify(`Claude bridge: ${message}`, "warning");
 }
 
 // Renames for Claude Code SDK param names that differ from pi's native names.
@@ -1192,7 +1211,7 @@ function processStreamEvent(
 		} else if (event.content_block?.type === "tool_use") {
 			const piName = piToolNameFor(event.content_block.name, customToolNameToPi);
 			if (!piName) {
-				debug(`processStreamEvent: skipping tool_use for unserved tool ${event.content_block.name} [${event.content_block.id}] — CC rejects it and retries`);
+				skipUnservedToolUse(event.content_block.name, event.content_block.id, "processStreamEvent", customToolNameToPi);
 				return;
 			}
 			c.turnToolCallIds.push(event.content_block.id);
@@ -1464,7 +1483,7 @@ function processAssistantMessage(message: SDKMessage, model: Model<any>, customT
 		} else if (block.type === "tool_use") {
 			const piName = piToolNameFor(block.name, customToolNameToPi);
 			if (!piName) {
-				debug(`processAssistantMessage: skipping tool_use for unserved tool ${block.name} [${block.id}] — CC rejects it and retries`);
+				skipUnservedToolUse(block.name, block.id, "processAssistantMessage", customToolNameToPi);
 				continue;
 			}
 			ensureTurnStarted(c);
@@ -2035,8 +2054,9 @@ function streamClaudeAgentSdk(model: Model<any>, context: Context, options?: Sim
 	const { mcpTools, customToolNameToSdk, customToolNameToPi } = resolveMcpTools(context);
 	// pi's own prompt, whole: toBridgeContext joined pi's sections via pi-ai. No
 	// capture lookup -- the prompt is forwarded as-is, as the preset's append by
-	// default or as a plain string when provider.systemPromptPreset is off.
-	const systemPromptText = context.systemPrompt;
+	// default or as a plain string when provider.systemPromptPreset is off. A query
+	// that serves tools also says how their names are formed (SERVED_TOOL_NAMES_RULE).
+	const systemPromptText = withServedToolNamesRule(context.systemPrompt, mcpTools.length > 0);
 
 	queryCtx.piSessionId = options?.sessionId ?? null;
 	queryCtx.resetTurnState(model);
@@ -2188,7 +2208,7 @@ function streamClaudeAgentSdk(model: Model<any>, context: Context, options?: Sim
 			extraArgs,
 			...(effort ? { effort } : {}),
 			...(thinking ? { thinking } : {}),
-			...(mcpServers ? { mcpServers } : {}),
+			...(mcpServers ? { mcpServers, hooks: { PostToolBatch: [{ hooks: [servedNameHintHook(customToolNameToPi)] }] } } : {}),
 			...(resumeSessionId ? { resume: resumeSessionId } : {}),
 			...(syncResult.forkAt ? { forkSession: true, resumeSessionAt: syncResult.forkAt } : {}),
 			// --session-id names a fresh launch or a fork's target; a prewritten

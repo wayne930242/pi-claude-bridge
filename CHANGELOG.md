@@ -1,5 +1,9 @@
 # Changelog
 
+## UNRELEASED
+
+- **Fix: calls to a pi tool by its bare name no longer fail silently** — Claude Code serves pi's tools as `mcp__custom-tools__<name>` and rejects a bare `tower_reply` with a generic "No such tool available", so some runs never found the right name. The system prompt now states the naming rule (one prompt-cache rewrite per session on upgrade), the model's next request names the served tool (a `PostToolBatch` hook, the only one Claude Code fires for such a call), and pi gets a warning. Covered by `tests/unit-served-tool-names.mjs`.
+
 ## 0.13.0 — 2026-11-16
 
 - **Fix: a retried API attempt no longer forces a prompt-cache rewrite** — when Claude Code retries a failed attempt (e.g. `Connection dropped (ECONNRESET)`), it closes the dead stream with a `message_stop` naming its `abandoned_blocks`; the bridge now drops those blocks (the empty unsigned thinking block) and, when nothing of the attempt completed, its message id, so the recording has no gap and the next query reuses the session instead of rebuilding it. Covered by `tests/unit-abandoned-attempt.mjs`.
