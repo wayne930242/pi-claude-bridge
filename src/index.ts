@@ -31,7 +31,7 @@ import { updateUsage, type SdkUsage } from "./usage.js";
 import { rateLimitResponse } from "./rate-limit.js";
 import { BRIDGE_VERSION, packageVersion, setTraceNotifier, traceEvent, traceId, traceInput, traceQueryStart, traceSignalId, traceSnapshot, traceStrict } from "./cache-trace.js";
 import { DEBUG, debug, makeCliDebugOptions, moduleInstanceId } from "./debug.js";
-import { CC_CHILD_ENV, ccChildEnv, CLAUDE_MD_EXCLUDES, errorMessage, REASONING_TO_EFFORT, resultErrorText } from "./cc-child.js";
+import { bundledClaudeExecutable, CC_CHILD_ENV, ccChildEnv, CLAUDE_MD_EXCLUDES, errorMessage, REASONING_TO_EFFORT, resultErrorText } from "./cc-child.js";
 
 /** Unconditional diagnostic dump — for "should never happen" paths. Creates pi's agent
  *  dir itself: callers run inside streamSimple, where a missing dir must not throw. */
@@ -431,7 +431,7 @@ async function runIsolatedSummary(
 		const promptBlocks = extractUserPromptBlocks(context.messages);
 		if (!promptText && !promptBlocks) throw new Error("runIsolatedSummary: one-off summary without a user prompt (last message is not user?)");
 		const cwd = sessionCwdFor(summarySessionFor(options?.signal) ?? options?.sessionId);
-		const claudeExecutable = providerSettings.pathToClaudeCodeExecutable;
+		const claudeExecutable = providerSettings.pathToClaudeCodeExecutable || bundledClaudeExecutable();
 		const { cliModelId: cliModel, childEnv: modelEnv } = resolveClaudeCodeRuntimeModel(model, longContextSettings);
 		// Honour the caller's reasoning level, same mapping as the provider path.
 		const effort = effortForReasoning(model, options?.reasoning);
@@ -2194,6 +2194,7 @@ function streamClaudeAgentSdk(model: Model<any>, context: Context, options?: Sim
 		}
 
 		const claudeExecutable = providerSettings.pathToClaudeCodeExecutable;
+		const executable = claudeExecutable || bundledClaudeExecutable();
 		// After a user or tool-result record, opening on stdin makes CC insert a
 		// synthetic "No response requested." assistant reply. Write the prompt into
 		// the transcript instead and let the bundled CC resume it (#274). An
@@ -2329,7 +2330,7 @@ function streamClaudeAgentSdk(model: Model<any>, context: Context, options?: Sim
 			// --session-id names a fresh launch or a fork's target; a prewritten
 			// import resumes its own id, and CC rejects --session-id beside it.
 			...(syncResult.created && (!resumeSessionId || syncResult.forkAt) ? { sessionId: syncResult.targetSessionId } : {}),
-			...(claudeExecutable ? { pathToClaudeCodeExecutable: claudeExecutable } : {}),
+			...(executable ? { pathToClaudeCodeExecutable: executable } : {}),
 			...cliDebug,
 			spawnClaudeCodeProcess: childProcess.spawn,
 		};
