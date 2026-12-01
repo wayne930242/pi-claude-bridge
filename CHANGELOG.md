@@ -7,6 +7,7 @@
 - **Fix: extensions can call claude-bridge models directly through pi-ai (#268)** — Tools like `session_query` that call pi-ai's `complete()` no longer fail with `No API provider registered for api: claude-bridge`. These one-shot calls run in their own Claude Code process and leave the conversation's session alone; calls with tools or history are not supported. Thanks @james-tindal.
 - **Fix: one-off calls report token usage** — Compaction and branch summaries and direct pi-ai calls no longer report zero tokens and cost. A call cancelled before it starts no longer launches Claude Code.
 - **Fix: one-off calls keep their images** — Summaries, extension one-shots (an advisor asked about a screenshot) and direct pi-ai calls sent only the prompt's text, so Claude Code never saw the attached image; image blocks now reach it on the isolated path too.
+- **Fix: an extension's side call no longer rebuilds the conversation's session mid-turn** — A call made from inside a tool call with the conversation's `sessionId` (pi-advisor-flow's `ask_advisor`), carrying user messages only, no tools and not pi's prompt, was taken for a reentrant query and discarded the query parked on that tool call. Such calls are now served standalone on the isolated path, and the turn continues on its parked query.
 
 ## 0.13.1 — 2026-11-27
 
