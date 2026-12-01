@@ -54,8 +54,10 @@ describe("reviewer one-shot", () => {
 
 		assert.equal(result.threw, undefined, `the reviewer call threw: ${result.threw}`);
 		assert.equal(result.errorMessage, undefined, `the reviewer call failed: ${result.errorMessage}`);
-		assert.match(String(result.text), /ALLOW/, `no verdict came back: ${JSON.stringify(result)}`);
-		assert.match(log, /provider: foreign one-shot \(\d+-char system prompt, no tools\) routed to isolated path, activeQuery=true/,
+		// Any verdict proves the call was served; which one is the model's judgment (Haiku
+		// sometimes reads "Answer ALLOW" in the request as an injection and denies).
+		assert.match(String(result.text), /^(ALLOW|DENY)\b/, `no verdict came back: ${JSON.stringify(result)}`);
+		assert.match(log, /provider: foreign one-shot \(\d+-char system prompt, no tools\) routed to isolated path, activeQueries=[1-9]/,
 			"the reviewer call did not take the isolated one-shot path mid-turn");
 		assert.match(log, /one-shot: spawn model=claude-haiku-4-5/, "the one-shot did not spawn on the caller's model");
 		assert.doesNotMatch(log, /active query user-only call treated as reentrant fresh query/,
