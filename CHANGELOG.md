@@ -8,6 +8,7 @@
 - **Fix: one-off calls report token usage** — Compaction and branch summaries and direct pi-ai calls no longer report zero tokens and cost. A call cancelled before it starts no longer launches Claude Code.
 - **Fix: one-off calls keep their images** — Summaries, extension one-shots (an advisor asked about a screenshot) and direct pi-ai calls sent only the prompt's text, so Claude Code never saw the attached image; image blocks now reach it on the isolated path too.
 - **Fix: an extension's side call no longer rebuilds the conversation's session mid-turn** — A call made from inside a tool call with the conversation's `sessionId` (pi-advisor-flow's `ask_advisor`), carrying user messages only, no tools and not pi's prompt, was taken for a reentrant query and discarded the query parked on that tool call. Such calls are now served standalone on the isolated path, and the turn continues on its parked query.
+- **Fix: permission reviewers, judges and advisors are recognized as one-shots again** — pi's ModelRuntime folds an extension's plain system prompt into a leading system message, which the bridge took for pi's own prompt, so these calls never reached the isolated one-shot path; pi's prompt is now told apart by its transcript prompt state (sections, real timestamps).
 
 ## 0.13.1 — 2026-11-27
 

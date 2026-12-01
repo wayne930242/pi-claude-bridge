@@ -1984,9 +1984,10 @@ function streamClaudeAgentSdk(model: Model<any>, context: Context, options?: Sim
 	// would take it for a reentrant query of the active session. Serve it on the
 	// same isolated one-shot path as the summarizers.
 	if (isForeignOneShot(context, () => {
-		// pi's own prompt always arrives as system messages in the source context; a
-		// foreign caller passes a plain systemPrompt string.
-		if (!sourceContext.messages.some((message) => message.role === "system")) throw new Error("no pi system message");
+		// pi's own prompt arrives as the session transcript's system messages. A foreign
+		// caller's plain systemPrompt arrives as a system message too -- pi's ModelRuntime
+		// folds it in with pi-ai's normalizeContext -- so mere presence proves nothing.
+		if (!carriesPiPrompt(sourceContext.messages)) throw new Error("no pi system message");
 	})) {
 		debug(`provider: foreign one-shot (${context.systemPrompt!.length}-char system prompt, no tools) routed to isolated path, activeQueries=${activeQueryContexts.size}`);
 		traceEvent("route", { callId: traceCallId, route: "isolated-one-shot" });
