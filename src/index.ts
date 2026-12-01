@@ -1,5 +1,5 @@
 import { createAssistantMessageEventStream, ToolCallArgumentsStream, type AssistantMessage, type AssistantMessageEvent, type AssistantMessageEventStream, type Context, type ImageContent, type Model, type SimpleStreamOptions, type TextContent, type Tool, type UserMessage } from "@earendil-works/pi-ai";
-import { getModels } from "@earendil-works/pi-ai/compat";
+import { getModels, registerApiProvider } from "@earendil-works/pi-ai/compat";
 import { isToolCallEventType, VERSION as PI_VERSION, type ExtensionAPI, type ExtensionUIContext } from "@earendil-works/pi-coding-agent";
 import { query, type EffortLevel, type SDKMessage, type SettingSource, type ThinkingConfig } from "@anthropic-ai/claude-agent-sdk";
 import type { Base64ImageSource, ContentBlockParam } from "@anthropic-ai/sdk/resources";
@@ -25,13 +25,13 @@ import { claudeCodeSettings, globalConfigPath, loadConfig, type Config } from ".
 import { collectCarriedAttachments } from "./attachments.js";
 import { createToolServer } from "./mcp-server.js";
 import { sameToolNames, servedNameForBareCall, servedNameHintHook, withServedToolNamesRule } from "./served-tool-names.js";
-import { nonSystemMessages, toBridgeContext } from "./transcript.js";
+import { carriesPiPrompt, nonSystemMessages, toBridgeContext } from "./transcript.js";
 import { forgetSessionCwd, rememberSessionCwd, rememberSummarySession, sessionCwdFor, summarySessionFor } from "./session-cwd.js";
 import { updateUsage, type SdkUsage } from "./usage.js";
 import { rateLimitResponse } from "./rate-limit.js";
 import { BRIDGE_VERSION, packageVersion, setTraceNotifier, traceEvent, traceId, traceInput, traceQueryStart, traceSignalId, traceSnapshot, traceStrict } from "./cache-trace.js";
 import { DEBUG, debug, makeCliDebugOptions, moduleInstanceId } from "./debug.js";
-import { CC_CHILD_ENV, ccChildEnv, CLAUDE_MD_EXCLUDES, errorMessage, REASONING_TO_EFFORT, resultErrorText } from "./cc-child.js";
+import { bundledClaudeExecutable, CC_CHILD_ENV, ccChildEnv, CLAUDE_MD_EXCLUDES, errorMessage, REASONING_TO_EFFORT, resultErrorText } from "./cc-child.js";
 
 /** Unconditional diagnostic dump — for "should never happen" paths. Creates pi's agent
  *  dir itself: callers run inside streamSimple, where a missing dir must not throw. */
@@ -385,6 +385,23 @@ function oneShotStreamFn(model: Model<any>, context: Context, options?: SimpleSt
 	return stream;
 }
 
+/** Entry point for extensions that call pi-ai's complete()/stream() directly with a
+ *  bridge model (session_query, pi-session-summary). Such a call is not part of pi's
+ *  conversation even when it carries that conversation's sessionId, so it never touches
+ *  the conversation's Claude Code session: a one-shot prompt (text and images) runs on
+ *  the isolated path, anything else fails on the stream. */
+function streamDirectCall(model: Model<any>, context: Context, options?: SimpleStreamOptions): AssistantMessageEventStream {
+	const bridgeContext = toBridgeContext(context);
+	const [message, ...rest] = bridgeContext.messages;
+	const oneShot = !bridgeContext.tools?.length && rest.length === 0 && message?.role === "user"
+		&& (typeof message.content === "string" || message.content.every((block) => block.type === "text" || block.type === "image"));
+	if (oneShot) return isolatedStreamFn(model, bridgeContext, options);
+	const stream = createAssistantMessageEventStream();
+	const error = newAssistantOutput(model, "", "error", "claude-bridge: direct pi-ai calls support only a single user message with no tools");
+	queueMicrotask(() => endStream(stream, { type: "error", reason: "error", error }));
+	return stream;
+}
+
 async function runIsolatedSummary(
 	model: Model<any>,
 	context: Context,
@@ -401,20 +418,30 @@ async function runIsolatedSummary(
 		void sdkQuery?.interrupt().catch(() => {});
 		try { sdkQuery?.close(); } catch {}
 	};
+	const endAborted = () => {
+		debug(`${label}: aborted`);
+		endStream(stream, { type: "error", reason: "aborted", error: newAssistantOutput(model, "", "aborted", "Operation aborted") });
+	};
 
 	try {
+		if (options?.signal?.aborted) return endAborted();
 		const promptText = extractUserPrompt(context.messages);
-		if (!promptText) throw new Error("runIsolatedSummary: one-off summary without a user prompt (last message is not user?)");
+		// Images ride along as content blocks (an advisor reading a screenshot); a text-only
+		// prompt stays a string, so Claude Code closes stdin after the one turn.
+		const promptBlocks = extractUserPromptBlocks(context.messages);
+		if (!promptText && !promptBlocks) throw new Error("runIsolatedSummary: one-off summary without a user prompt (last message is not user?)");
 		const cwd = sessionCwdFor(summarySessionFor(options?.signal) ?? options?.sessionId);
-		const claudeExecutable = providerSettings.pathToClaudeCodeExecutable;
+		const claudeExecutable = providerSettings.pathToClaudeCodeExecutable || bundledClaudeExecutable();
 		const { cliModelId: cliModel, childEnv: modelEnv } = resolveClaudeCodeRuntimeModel(model, longContextSettings);
 		// Honour the caller's reasoning level, same mapping as the provider path.
 		const effort = effortForReasoning(model, options?.reasoning);
 		const thinking = thinkingForReasoning(model, options?.reasoning);
-		debug(`${label}: spawn model=${cliModel} registeredModel=${model.id} effort=${effort ?? "default"}${thinking ? " thinking=disabled" : ""} promptLen=${promptText.length}`);
+		debug(`${label}: spawn model=${cliModel} registeredModel=${model.id} effort=${effort ?? "default"}${thinking ? " thinking=disabled" : ""} promptLen=${promptText?.length ?? 0}${promptBlocks ? ` images=${promptBlocks.filter((b) => b.type === "image").length}` : ""}`);
 
 		sdkQuery = queryImpl({
-			prompt: promptText,
+			// An iterable prompt ends Claude Code's input once its one message is written:
+			// this query serves no MCP tools or hooks, so the SDK has no reason to hold stdin.
+			prompt: promptBlocks ? (async function* () { yield userMessage(promptBlocks); })() : promptText!,
 			options: {
 				cwd,
 				env: traceQueryStart(traceQueryId, { kind: "isolated-summary", callId: traceCallId, model: cliModel }, ccChildEnv({ ...options?.env, ...modelEnv })),
@@ -442,6 +469,7 @@ async function runIsolatedSummary(
 		let assistantText = "";
 		let finalText = "";
 		let errorText: string | undefined;
+		let usage: SdkUsage | undefined;
 		let firstEventLogged = false;
 
 		for await (const message of sdkQuery) {
@@ -457,17 +485,13 @@ async function runIsolatedSummary(
 				}
 			} else if (message.type === "result") {
 				logServedContextWindow(label, message, model);
+				usage = message.usage;
 				errorText = resultErrorText(message);
 				if (!errorText && message.subtype === "success") finalText = message.result || assistantText;
 			}
 		}
 
-		if (wasAborted) {
-			const output = newAssistantOutput(model, "", "aborted", "Operation aborted");
-			debug(`${label}: aborted`);
-			endStream(stream, { type: "error", reason: "aborted", error: output });
-			return;
-		}
+		if (wasAborted) return endAborted();
 
 		const text = finalText || assistantText;
 		if (errorText || !text.trim()) {
@@ -478,8 +502,12 @@ async function runIsolatedSummary(
 		}
 
 		debug(`${label}: done textLen=${text.length}`);
-		endStream(stream, { type: "done", reason: "stop", message: newAssistantOutput(model, text, "stop") });
+		const output = newAssistantOutput(model, text, "stop");
+		if (usage) recordUsage(output, usage, model, null);
+		endStream(stream, { type: "done", reason: "stop", message: output });
 	} catch (err) {
+		// Closing the query on abort can reject the iteration.
+		if (wasAborted) return endAborted();
 		const msg = errorMessage(err);
 		debug("runIsolatedSummary threw; pushing terminal error", err);
 		endStream(stream, { type: "error", reason: "error", error: newAssistantOutput(model, "", "error", msg) });
@@ -1956,14 +1984,28 @@ function streamClaudeAgentSdk(model: Model<any>, context: Context, options?: Sim
 	// would take it for a reentrant query of the active session. Serve it on the
 	// same isolated one-shot path as the summarizers.
 	if (isForeignOneShot(context, () => {
-		// pi's own prompt always arrives as system messages in the source context; a
-		// foreign caller passes a plain systemPrompt string.
-		if (!sourceContext.messages.some((message) => message.role === "system")) throw new Error("no pi system message");
+		// pi's own prompt arrives as the session transcript's system messages. A foreign
+		// caller's plain systemPrompt arrives as a system message too -- pi's ModelRuntime
+		// folds it in with pi-ai's normalizeContext -- so mere presence proves nothing.
+		if (!carriesPiPrompt(sourceContext.messages)) throw new Error("no pi system message");
 	})) {
 		debug(`provider: foreign one-shot (${context.systemPrompt!.length}-char system prompt, no tools) routed to isolated path, activeQueries=${activeQueryContexts.size}`);
 		traceEvent("route", { callId: traceCallId, route: "isolated-one-shot" });
 		return oneShotStreamFn(model, context, options, traceCallId);
 	}
+	// An extension's side call (an advisor consulted from inside a tool call, a
+	// classifier) while a query runs or sits parked on a tool call: user messages only, no
+	// tools, and not pi's prompt. The main lane would take it for a reentrant query and,
+	// with the conversation's sessionId, discard the parked query, so the conversation's
+	// Claude Code session is rebuilt mid-turn. Serve it standalone instead. pi's own turns
+	// always carry pi's prompt state, so none of them can match.
+	if (activeQueryContexts.size > 0 && !context.tools?.length && context.messages.length > 0
+		&& context.messages.every((message) => message.role === "user") && !carriesPiPrompt(sourceContext.messages)) {
+		debug(`provider: side call (user-only, no tools, not pi's prompt) while ${activeQueryContexts.size} query active, routed to isolated path, msgs=${context.messages.length}`);
+		traceEvent("route", { callId: traceCallId, route: "isolated-side-call" });
+		return isolatedStreamFn(model, context, options, traceCallId);
+	}
+
 	if (options?.sessionId) noticeDroppedTurn(options.sessionId, context.messages);
 
 	const stream = createAssistantMessageEventStream();
@@ -2152,6 +2194,7 @@ function streamClaudeAgentSdk(model: Model<any>, context: Context, options?: Sim
 		}
 
 		const claudeExecutable = providerSettings.pathToClaudeCodeExecutable;
+		const executable = claudeExecutable || bundledClaudeExecutable();
 		// After a user or tool-result record, opening on stdin makes CC insert a
 		// synthetic "No response requested." assistant reply. Write the prompt into
 		// the transcript instead and let the bundled CC resume it (#274). An
@@ -2287,7 +2330,7 @@ function streamClaudeAgentSdk(model: Model<any>, context: Context, options?: Sim
 			// --session-id names a fresh launch or a fork's target; a prewritten
 			// import resumes its own id, and CC rejects --session-id beside it.
 			...(syncResult.created && (!resumeSessionId || syncResult.forkAt) ? { sessionId: syncResult.targetSessionId } : {}),
-			...(claudeExecutable ? { pathToClaudeCodeExecutable: claudeExecutable } : {}),
+			...(executable ? { pathToClaudeCodeExecutable: executable } : {}),
 			...cliDebug,
 			spawnClaudeCodeProcess: childProcess.spawn,
 		};
@@ -2612,9 +2655,7 @@ export default function (pi: ExtensionAPI) {
 		apiKey: "not-used",
 		api: "claude-bridge",
 		models: registeredModels,
-		// Cast: the Provider interface passes a TranscriptContext; the bridge takes plain
-		// Context models (toBridgeContext normalizes at the stream entry points).
-		streamSimple: streamClaudeAgentSdk as any,
+		streamSimple: streamClaudeAgentSdk,
 	};
 	if (!g[ACTIVE_STREAM_SIMPLE_KEY]) {
 		// First instance: store our streamSimple and register.
@@ -2632,4 +2673,11 @@ export default function (pi: ExtensionAPI) {
 			pi.registerProvider(PROVIDER_ID, providerConfig);
 		});
 	}
+
+	// Extensions that call pi-ai's complete()/stream() directly resolve the api id in
+	// pi-ai's own registry, which pi.registerProvider doesn't fill. One process-wide
+	// entry, never removed (/reload clears the registry itself): streamDirectCall
+	// holds no session state, so the latest activation's copy serves every session,
+	// including ones that outlive it. Its config (executable, long context) wins too.
+	registerApiProvider({ api: "claude-bridge", stream: streamDirectCall, streamSimple: streamDirectCall });
 }

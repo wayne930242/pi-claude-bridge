@@ -39,7 +39,7 @@ function spawned() {
 	return { cliModel, disable1M: options.env?.CLAUDE_CODE_DISABLE_1M_CONTEXT };
 }
 
-const piModel = (id, contextWindow) => ({ id, name: id, api: "claude-bridge", provider: "claude-bridge", contextWindow, maxTokens: 128000, reasoning: true });
+const piModel = (id, contextWindow) => ({ id, name: id, api: "claude-bridge", provider: "claude-bridge", contextWindow, maxTokens: 128000, reasoning: true, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } });
 
 async function drain(stream) {
 	for await (const event of stream) if (event.type === "done" || event.type === "error") return event;
