@@ -6,6 +6,7 @@
 - **Fix: tools registered while a query is parked reach Claude Code at the next tool result** — a query served the tool set it started with, so tools an extension added after a session recovery failed with "No such tool available" until the next user prompt. A tool result that arrives with a different set of tool names now starts a fresh query; the live query is never changed mid-turn. Covered by `tests/unit-served-tool-names.mjs`.
 - **Fix: extensions can call claude-bridge models directly through pi-ai (#268)** — Tools like `session_query` that call pi-ai's `complete()` no longer fail with `No API provider registered for api: claude-bridge`. These one-shot calls run in their own Claude Code process and leave the conversation's session alone; calls with tools or history are not supported. Thanks @james-tindal.
 - **Fix: one-off calls report token usage** — Compaction and branch summaries and direct pi-ai calls no longer report zero tokens and cost. A call cancelled before it starts no longer launches Claude Code.
+- **Fix: one-off calls keep their images** — Summaries, extension one-shots (an advisor asked about a screenshot) and direct pi-ai calls sent only the prompt's text, so Claude Code never saw the attached image; image blocks now reach it on the isolated path too.
 
 ## 0.13.1 — 2026-11-27
 

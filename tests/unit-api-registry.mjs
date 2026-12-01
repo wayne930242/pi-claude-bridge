@@ -29,7 +29,7 @@ function activate() {
 const fire = activate();
 const user = (text) => ({ role: "user", content: [{ type: "text", text }], timestamp: 1 });
 
-const launches = [];
+const launches = [], bodies = [];
 const realQuery = ({ prompt, options }) => {
 	launches.push(options);
 	// Replace the child environment so inherited auth or routing can't divert the stub request.
@@ -53,6 +53,7 @@ const server = createServer(async (request, response) => {
 		response.writeHead(200, { "content-type": "application/json" }).end('{"input_tokens":10}');
 		return;
 	}
+	bodies.push(Buffer.concat(chunks).toString());
 	const event = (type, fields) => `event: ${type}\ndata: ${JSON.stringify({ type, ...fields })}\n\n`;
 	response.writeHead(200, { "content-type": "text/event-stream" });
 	response.end([
@@ -85,6 +86,18 @@ it("a session_query-shaped call runs isolated with the caller's own prompt", { t
 	const launch = launches.at(-1);
 	assert.equal(launch.persistSession, false);
 	assert.equal(launch.systemPrompt, "Answer briefly.");
+});
+
+it("a direct call's image reaches the API, and the one-turn query still ends", { timeout: 120_000 }, async () => {
+	const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+	const message = { role: "user", content: [{ type: "text", text: "what is in the image?" }, { type: "image", data: png, mimeType: "image/png" }], timestamp: 1 };
+	const output = await complete(model, { systemPrompt: "Answer briefly.", messages: [message] });
+	assert.equal(output.stopReason, "stop", output.errorMessage);
+	assert.deepEqual(output.content.filter((b) => b.type === "text").map((b) => b.text), ["REGISTRY-OK"]);
+	// Claude Code may append its own messages after the prompt; find the prompt's user message.
+	const sent = JSON.parse(bodies.at(-1)).messages.filter((m) => m.role === "user").flatMap((m) => (Array.isArray(m.content) ? m.content : []));
+	assert.ok(sent.some((b) => b.type === "image" && b.source?.data === png), "image block sent to the API");
+	assert.ok(sent.some((b) => b.type === "text" && b.text.includes("what is in the image?")));
 });
 
 it("an already-aborted direct call ends aborted without launching Claude Code", async () => {
@@ -143,7 +156,7 @@ it("a call with tools or history fails on the stream instead of reaching Claude 
 	const withHistory = await complete(model, { messages: [user("hi"), { role: "assistant", content: [{ type: "text", text: "yo" }], provider: model.provider, timestamp: 1 }, user("again")] });
 	for (const output of [withTools, withHistory]) {
 		assert.equal(output.stopReason, "error");
-		assert.match(output.errorMessage, /single text user message with no tools/);
+		assert.match(output.errorMessage, /single user message with no tools/);
 	}
 	assert.equal(launches.length, launched);
 });
