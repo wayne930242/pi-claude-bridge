@@ -286,3 +286,12 @@ async function nativeRequest(sessionId) {
 		await new Promise((resolve) => server.close(resolve));
 	}
 }
+
+it("an imported thinking-only assistant is not a cut point: CC drops it on load", () => {
+	const thought = { ...assistant([{ type: "thinking", thinking: "hmm", thinkingSignature: "sig" }]), provider: "claude-bridge" };
+	const history = [user("first"), say("answer"), user("second"), thought];
+	const session = createSession({ projectPath: root, model: "sonnet" });
+	const recorded = importHistory(session, history);
+	assert.equal(session.messages.at(-1).message.content[0].type, "thinking", "the thinking-only record is written");
+	assert.deepEqual(recorded.cuttable, [true, true, true, false]);
+});

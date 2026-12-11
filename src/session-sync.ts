@@ -53,6 +53,13 @@ export function compareHistory(priors: string[], recorded: Recording): { commonP
 	return { commonPrefix, cutCount, equal: commonPrefix === priors.length && commonPrefix === recorded.digests.length };
 }
 
+/** Claude Code drops a thinking-only assistant record when it loads a session
+ * (2.1.341 logs tengu_filtered_orphaned_thinking_message), so resumeSessionAt on
+ * its uuid fails with "No message found". Such a record is never a cut point. */
+export function isThinkingOnly(content: readonly { type: string }[]): boolean {
+	return content.length > 0 && content.every((b) => b.type === "thinking" || b.type === "redacted_thinking");
+}
+
 function updatePendingTools(pending: Set<string>, message: PiMessage): void {
 	if (message.role === "assistant" && message.content.length) {
 		pending.clear();
@@ -66,11 +73,11 @@ export function importHistory(session: Session, messages: PiMessage[], names?: M
 	const converted = convertPiMessages(messages, names, results);
 	const repaired = repairWithOrigin(converted.anthropicMessages);
 	const placed = placeCarriedAttachments(carried, repaired.messages);
-	const writes: { uuid: string; sources: number[]; pending: number }[] = [];
+	const writes: { uuid: string; sources: number[]; pending: number; cuttable: boolean }[] = [];
 	const direct = new Set<number>();
 	const pending = new Set<string>();
 	let previousSources: number[] = [];
-	const emit = (uuid: string, sources: number[]) => writes.push({ uuid, sources, pending: pending.size });
+	const emit = (uuid: string, sources: number[], cuttable = true) => writes.push({ uuid, sources, pending: pending.size, cuttable });
 	for (const [i, message] of repaired.messages.entries()) {
 		const origin = repaired.origin[i];
 		const sources = origin === null ? previousSources : converted.origins[origin].filter((index) => {
@@ -81,7 +88,7 @@ export function importHistory(session: Session, messages: PiMessage[], names?: M
 		if (message.role === "assistant") {
 			const blocks: ContentBlock[] = typeof message.content === "string" ? [{ type: "text", text: message.content }] : message.content;
 			for (const block of blocks) if (block.type === "tool_use") pending.add(block.id);
-			emit(session.addAssistantMessage(blocks), sources);
+			emit(session.addAssistantMessage(blocks), sources, !isThinkingOnly(blocks));
 		} else if (typeof message.content === "string") {
 			emit(session.addUserMessage(message.content), sources);
 		} else {
@@ -107,7 +114,7 @@ export function importHistory(session: Session, messages: PiMessage[], names?: M
 		for (let j = 0; j < writes.length; j++) if (writes[j].sources.includes(i)) boundary = Math.max(boundary, j);
 		const real = direct.has(i) && boundary >= 0;
 		recorded.uuids.push(real ? writes[boundary].uuid : null);
-		recorded.cuttable.push(real && piPending.size === 0 && writes[boundary].pending === 0 && !writes.slice(0, boundary + 1).some((w) => w.sources.some((index) => index > i)));
+		recorded.cuttable.push(real && piPending.size === 0 && writes[boundary].pending === 0 && writes[boundary].cuttable && !writes.slice(0, boundary + 1).some((w) => w.sources.some((index) => index > i)));
 	}
 	validateRecording(recorded);
 	return recorded;
@@ -201,9 +208,9 @@ export class LiveRecording {
 		this.flush();
 		return true;
 	}
-	assistant(digest: string, toolCalls: string[], uuid?: string, resetTools = true): number {
+	assistant(digest: string, toolCalls: string[], uuid?: string, resetTools = true, nonCuttable = false): number {
 		const index = this.nextIndex++;
-		this.slots.set(index, { digest, uuid, toolCalls, assistant: true, resetTools });
+		this.slots.set(index, { digest, uuid, toolCalls, assistant: true, resetTools, nonCuttable });
 		this.flush();
 		return index;
 	}

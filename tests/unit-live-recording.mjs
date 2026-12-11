@@ -316,3 +316,28 @@ it("re-registering an already covered index leaves history and pending slots unt
 	assert.deepEqual(live.recorded, { ...recorded, cuttable: [false] }, "a receipt that re-sent covered content cannot extend coverage or keep its cut");
 	assert.equal(live.hasGaps, true);
 });
+
+// CC drops a thinking-only assistant record when it loads a session (2.1.341:
+// tengu_filtered_orphaned_thinking_message), so resumeSessionAt on its uuid fails
+// with "No message found with message.uuid". Cut only where CC still has a record.
+const textTurn = JSON.parse("[" + readFileSync(new URL("./fixtures/sdk-streams/text.jsonl", import.meta.url), "utf8").trim().split("\n").join(",") + "]");
+const thinkingOnlyTurn = textTurn.filter((m) => !(m.type === "stream_event" && m.event.index === 1)
+	&& !(m.type === "assistant" && m.message.content.every((b) => b.type === "text")));
+for (const [name, stream, cuttable] of [["thinking and text", textTurn, true], ["thinking-only", thinkingOnlyTurn, false]]) {
+	it(`a ${name} reply ${cuttable ? "is" : "is not"} a resume cut point`, async () => {
+		const c = new QueryContext();
+		const prompt = user("say ALPHA");
+		c.recording.users([prompt], 0, "prompt", true);
+		c.resetTurnState(model);
+		const events = [];
+		c.currentPiStream = { push: (e) => events.push(e), end: () => {} };
+		await consume(c, stream);
+		__test.finalizeCurrentStream(c); // as the provider does once the query ends
+		const reply = events.find((e) => e.type === "done")?.message;
+		assert.ok(reply, "the turn emitted its reply");
+		assert.equal(reply.content.every((b) => b.type === "thinking"), !cuttable);
+		assert.deepEqual(c.recording.recorded.digests, digestMessages([prompt, reply]));
+		assert.equal(c.recording.recorded.uuids[1], stream.filter((m) => m.type === "assistant").at(-1).uuid);
+		assert.deepEqual(c.recording.recorded.cuttable, [true, cuttable]);
+	});
+}
