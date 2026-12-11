@@ -17,7 +17,7 @@ import { MCP_SERVER_NAME, MCP_TOOL_PREFIX } from "./skills.js";
 import { verifyWrittenSession as _verifyWrittenSession } from "./session-verify.js";
 import { extractAllToolResults as _extractAllToolResults, type McpResult } from "./extract-tool-results.js";
 import { digestMessage, digestMessages } from "./message-digests.js";
-import { compareHistory, copyRecording, importHistory, LiveRecording, type Recording, type SessionState } from "./session-sync.js";
+import { compareHistory, copyRecording, importHistory, isThinkingOnly, LiveRecording, type Recording, type SessionState } from "./session-sync.js";
 import { deleteSessionState, loadSessionState, saveSessionState } from "./session-store.js";
 import { newAssistantOutput, QueryContext, type AssistantStep, type PendingToolCall } from "./query-state.js";
 import { makePromptStream, userMessage, type PromptStream } from "./prompt-stream.js";
@@ -1143,7 +1143,7 @@ function recordAssistantEmission(c: QueryContext): void {
 		const digest = digestMessage(output);
 		const toolCalls = output.content.filter((b) => b.type === "toolCall").map((b) => b.id);
 		const ids = c.turnAssistantIds.length ? [...c.turnAssistantIds] : [id];
-		step.emitted = { digest, index: c.recording.assistant(digest, toolCalls, undefined, output.content.length > 0), template: { ...output, content: [] }, ids };
+		step.emitted = { digest, index: c.recording.assistant(digest, toolCalls, undefined, output.content.length > 0, isThinkingOnly(output.content)), template: { ...output, content: [] }, ids };
 		for (const apiId of ids) {
 			const part = c.assistantSteps.get(apiId);
 			if (part) part.emitted = step.emitted;
