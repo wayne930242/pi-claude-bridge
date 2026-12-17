@@ -6,7 +6,7 @@
 // Claude Code against a local API stub.
 import { it, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -98,6 +98,27 @@ it("a direct call's image reaches the API, and the one-turn query still ends", {
 	const sent = JSON.parse(bodies.at(-1)).messages.filter((m) => m.role === "user").flatMap((m) => (Array.isArray(m.content) ? m.content : []));
 	assert.ok(sent.some((b) => b.type === "image" && b.source?.data === png), "image block sent to the API");
 	assert.ok(sent.some((b) => b.type === "text" && b.text.includes("what is in the image?")));
+});
+
+it("a direct call loads no Claude Code setting sources and keeps auto-memory off", { timeout: 120_000 }, async () => {
+	const output = await complete(model, { systemPrompt: "Answer briefly.", messages: [user("say the token")] });
+	assert.equal(output.stopReason, "stop", output.errorMessage);
+	assert.deepEqual(launches.at(-1).settingSources, []);
+	assert.equal(launches.at(-1).settings.autoMemoryEnabled, false);
+});
+
+it("a direct call's prompt reaches the model literally, not as the user's own slash command", { timeout: 120_000 }, async () => {
+	const commandDir = join(configDir, "commands");
+	mkdirSync(commandDir, { recursive: true });
+	writeFileSync(join(commandDir, "regtest.md"), "EXPANDED-COMMAND-BODY");
+	try {
+		const output = await complete(model, { systemPrompt: "Answer briefly.", messages: [user("/regtest")] });
+		assert.equal(output.stopReason, "stop", output.errorMessage);
+		assert.ok(bodies.at(-1).includes("/regtest"));
+		assert.ok(!bodies.at(-1).includes("EXPANDED-COMMAND-BODY"));
+	} finally {
+		rmSync(commandDir, { recursive: true });
+	}
 });
 
 it("an already-aborted direct call ends aborted without launching Claude Code", async () => {

@@ -27,9 +27,18 @@ export function readTranscript(state: Pick<SessionState, "ccSessionId" | "cwd">)
 	return records.filter((r) => !AUDIT.has(r.type)) as RecordEntry[];
 }
 
-/** -1 when absent: a record by its own uuid or a steer's queued_command source_uuid. */
+/** -1 when absent: a record by its own uuid or a steer's queued_command source_uuid.
+ * CC sends each block of a multi-block record (a non-streaming retry's reply) to
+ * the SDK as its own message, under the record's uuid with the last 12 hex digits
+ * replaced by the block index. */
 function findBoundary(records: readonly RecordEntry[], uuid: string): number {
-	return records.findIndex((r) => r.uuid === uuid || (r.type === "attachment" && r.attachment?.type === "queued_command" && r.attachment.source_uuid === uuid));
+	const exact = records.findIndex((r) => r.uuid === uuid || (r.type === "attachment" && r.attachment?.type === "queued_command" && r.attachment.source_uuid === uuid));
+	if (exact >= 0) return exact;
+	const block = Number.parseInt(uuid.slice(24), 16);
+	return records.findIndex((r) => {
+		const content = (r as { message?: { content?: unknown } }).message?.content;
+		return r.uuid?.startsWith(uuid.slice(0, 24)) && Array.isArray(content) && content.length > block;
+	});
 }
 
 function boundaryIndex(records: readonly RecordEntry[], uuid: string | null): number {
@@ -51,13 +60,19 @@ export function resolveCut(records: readonly RecordEntry[], uuid: string | null)
 	}
 	let resolved = records[index].uuid!;
 	if (!path.has(resolved)) throw new Error(`Cut boundary ${resolved} is not on the primary parent chain`);
+	// Guards a possible latent bug (#327, shape not seen in real transcripts): a second
+	// attachment on the same prompt is a sibling, not a child, so keep it in the cut. Only
+	// a record on the primary chain moves the uuid the suffix links to. Attachments only;
+	// an off-path `system` record there is metadata, not cut content.
+	const kept = new Set([resolved]);
 	let end = index;
 	for (let i = index + 1; i < records.length; i++) {
 		const record = records[i];
 		if (record.type === "user" || record.type === "assistant" || record.attachment?.type === "queued_command") break;
-		if (chainEntry(record) && path.has(record.uuid!) && record.parentUuid === resolved) {
-			resolved = record.uuid!;
+		if (chainEntry(record) && record.type === "attachment" && record.parentUuid !== null && kept.has(record.parentUuid)) {
+			kept.add(record.uuid!);
 			end = i;
+			if (path.has(record.uuid!)) resolved = record.uuid!;
 		}
 	}
 	return { uuid: resolved, index: end };

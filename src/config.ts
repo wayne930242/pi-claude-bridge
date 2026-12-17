@@ -16,6 +16,8 @@ export interface Config {
 	provider?: {
 		strictMcpConfig?: boolean;
 		autoMemoryEnabled?: boolean;
+		// Pass the inline hook switch without enabling any filesystem setting sources.
+		disableAllHooks?: boolean;
 		pathToClaudeCodeExecutable?: string;
 		// Subscription plan tier. Setting to "max" enables Opus 4.6 at 1M context;
 		// newer models get 1M on every plan.
@@ -48,8 +50,8 @@ function tryParseJson(path: string): Partial<Config> {
 	}
 }
 
-export function claudeCodeSettings(provider: Config["provider"] = {}): { autoMemoryEnabled: boolean } {
-	return { autoMemoryEnabled: provider.autoMemoryEnabled ?? false };
+export function claudeCodeSettings(provider: Config["provider"] = {}): { autoMemoryEnabled: boolean; disableAllHooks?: true } {
+	return { autoMemoryEnabled: provider.autoMemoryEnabled ?? false, ...(provider.disableAllHooks === true ? { disableAllHooks: true as const } : {}) };
 }
 
 export function globalConfigPath(): string {

@@ -4,14 +4,27 @@
 
 - **Fix: calls to a pi tool by its bare name no longer fail silently** — Claude Code serves pi's tools as `mcp__custom-tools__<name>` and rejects a bare `tower_reply` with a generic "No such tool available", so some runs never found the right name. The system prompt now states the naming rule (one prompt-cache rewrite per session on upgrade), the model's next request names the served tool (a `PostToolBatch` hook, the only one Claude Code fires for such a call), and pi gets a warning. Covered by `tests/unit-served-tool-names.mjs`.
 - **Fix: tools registered while a query is parked reach Claude Code at the next tool result** — a query served the tool set it started with, so tools an extension added after a session recovery failed with "No such tool available" until the next user prompt. A tool result that arrives with a different set of tool names now starts a fresh query; the live query is never changed mid-turn. Covered by `tests/unit-served-tool-names.mjs`.
-- **Fix: a thinking-only reply is no longer a resume point** — Claude Code drops a thinking-only assistant record when it loads a session, so resuming or forking at one failed with "No message found with message.uuid of …"; live and imported thinking-only replies are now never cut points.
+- **Fix: one-off calls keep their images** — Summaries, extension one-shots (an advisor asked about a screenshot) and direct pi-ai calls sent only the prompt's text, so Claude Code never saw the attached image; image blocks now reach it on the isolated path too.
+- **Fix: an extension's side call no longer rebuilds the conversation's session mid-turn** — A call made from inside a tool call with the conversation's `sessionId` (pi-advisor-flow's `ask_advisor`), carrying user messages only, no tools and not pi's prompt, was taken for a reentrant query and discarded the query parked on that tool call. Such calls are now served standalone on the isolated path, and the turn continues on its parked query.
+- **Fix: permission reviewers, judges and advisors are recognized as one-shots again** — pi's ModelRuntime folds an extension's plain system prompt into a leading system message, which the bridge took for pi's own prompt, so these calls never reached the isolated one-shot path; pi's prompt is now told apart by its transcript prompt state (sections, real timestamps).
+- **Fix: cut resolution keeps a sibling attachment sharing a parent** — Raised in #327; not seen in real transcripts. Thanks @Oskii.
+- **Fix: no 400 loop when the last turn converts to nothing (#248)** — A rebuilt session whose tail was thinking from another provider, or a reply cut off mid-thought, ended on a placeholder the API rejects, and every retry failed the same way. That turn is now dropped, in the provider and in AskClaude. Thanks @vnetmx.
+- **Add: `provider.disableAllHooks` (#269, #317)** — Disables non-managed hooks on bridge turns. This fork still ignores Claude Code settings files even if upstream's `provider.userSettings` is `true`. Thanks @novarii and @voiji.
+
+## 0.13.3 — 2026-12-09
+
+- **Fix: the turn after an abort no longer starts without pi's tools (#306)** — After an aborted tool call, a restart or a compaction, Claude Code could send the next prompt before registering pi's tools, so the model couldn't call any. Thanks @Zikoat and @Termina1.
+- **Fix: resume cleanly after a thinking-only reply (#305)** — The next prompt no longer fails or replays Claude Code's hidden retry prompt or filler reply, even in older sessions. Thanks @Termina1.
+- **Fix: no stuck `Session boundary … is absent from the transcript` errors (#290)** — After Claude Code retried an empty stream without streaming, the bridge could save an id missing from its transcript and fail every later turn; sessions already stuck recover. Thanks @MataM15 and @noahreese-dev.
+- **Fix: rate limit warnings no longer repeat on every message (#315)** — Each quota window warns at new 5% steps and starts fresh at reset; the Extra Usage warning shows once per pi process. Thanks @Max-Tayne.
+- **Fix: no `<total_tokens>` countdown reminders** — On Haiku 5.5, Sonnet 4.6 and older models, Claude Code no longer adds a made-up "tokens left" budget after every prompt and tool result.
+
+## 0.13.2 — 2026-11-30
+
 - **Fix: no multi-second delay before each query on Linux (#287)** — To work around an issue in the upstream Agent SDK, the bridge now finds Claude Code's bundled binary itself and memoizes it. Thanks @MiguezPablo.
 - **Fix: prevent hangs and missing history in rebuilt sessions (#297)** — Stale Claude Code checkpoints no longer hide the new prompt or recent messages. Thanks @Kiraibens.
 - **Fix: extensions can call claude-bridge models directly through pi-ai (#268)** — Tools like `session_query` that call pi-ai's `complete()` no longer fail with `No API provider registered for api: claude-bridge`. These one-shot calls run in their own Claude Code process and leave the conversation's session alone; calls with tools or history are not supported. Thanks @james-tindal.
 - **Fix: one-off calls report token usage** — Compaction and branch summaries and direct pi-ai calls no longer report zero tokens and cost. A call cancelled before it starts no longer launches Claude Code.
-- **Fix: one-off calls keep their images** — Summaries, extension one-shots (an advisor asked about a screenshot) and direct pi-ai calls sent only the prompt's text, so Claude Code never saw the attached image; image blocks now reach it on the isolated path too.
-- **Fix: an extension's side call no longer rebuilds the conversation's session mid-turn** — A call made from inside a tool call with the conversation's `sessionId` (pi-advisor-flow's `ask_advisor`), carrying user messages only, no tools and not pi's prompt, was taken for a reentrant query and discarded the query parked on that tool call. Such calls are now served standalone on the isolated path, and the turn continues on its parked query.
-- **Fix: permission reviewers, judges and advisors are recognized as one-shots again** — pi's ModelRuntime folds an extension's plain system prompt into a leading system message, which the bridge took for pi's own prompt, so these calls never reached the isolated one-shot path; pi's prompt is now told apart by its transcript prompt state (sections, real timestamps).
 
 ## 0.13.1 — 2026-11-27
 

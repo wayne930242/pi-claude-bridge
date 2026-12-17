@@ -68,6 +68,7 @@ Create `~/.pi/agent/claude-bridge.json`
 
 - `strictMcpConfig` - block MCP servers from `~/.claude.json` / `.mcp.json` (default `true`). Cloud MCP (Gmail/Drive via claude.ai OAuth) is always blocked.
 - `autoMemoryEnabled` - enable Claude Code's auto-memory system (default `false`).
+- `disableAllHooks` - set to `true` to disable non-managed Claude Code hooks on bridge turns (default `false`).
 - `systemPromptPreset` - Claude Code's own system prompt goes in front, with pi's whole prompt appended (default `"claude_code"`). Set to `false` to make pi's prompt the whole system prompt.
 - `pathToClaudeCodeExecutable` - path to the `claude` binary. Useful if your OS/filesystem has the SDK's bundled musl/glibc binaries in a place where they can't run. For example, with Nix you can set the binary to `"/home/you/.nix-profile/bin/claude"`.
 - `reportApiCost` - set to `true` to price usage at pi-ai's Anthropic API list prices, so pi's cost displays (`/session`, footer themes) show what the same tokens would cost on the API. Default `false` reports $0, since a subscription is not billed per token.
@@ -122,7 +123,9 @@ What you may notice when using the bridge: how Claude Code's own hooks interact 
 
 ### Hooks written for Claude Code
 
-Bridge turns load none of Claude Code's settings files (`~/.claude/settings.json`, `.claude/settings.json`, `.claude/settings.local.json`), so their hooks, `apiKeyHelper` and `env` never run there; pi owns permissions and hooks on this path. The AskClaude package still loads them.
+This fork ignores upstream's `provider.userSettings` option.
+Bridge turns and isolated calls never load `~/.claude/settings.json`, `.claude/settings.json` or `.claude/settings.local.json`, so their hooks, `apiKeyHelper` and `env` do not apply.
+The separate AskClaude package still loads `~/.claude/settings.json`.
 
 pi sets `PI_CODING_AGENT=true` for child processes, including the Claude Code child. A hook can skip itself on that: `[ -n "$PI_CODING_AGENT" ] && exit 0`
 
@@ -156,15 +159,31 @@ Requires the following in `~/.pi/agent/subagents.json`: `{"promptInheritance": {
 
 ## Known issues
 
-### Edits far back in history can still cost cache
+### Faster 5-hour quota burn (claude-code#97074)
 
-The unchanged prefix is retained, but Anthropic's cache lookup has a limited lookback. A long rewritten suffix can prevent reuse of an earlier cache entry.
+Claude traffic tagged as coming from the Agent SDK reportedly drains the 5-hour quota ~2× faster per token than interactive Claude Code ([anthropics/claude-code#97074](https://github.com/anthropics/claude-code/issues/97074)).
+
+Workaround: add `"CLAUDE_CODE_ENTRYPOINT": "pi-claude-bridge"` to `~/.pi/agent/auth.json` (see [Environment variables](#environment-variables)):
+
+```json
+{
+  "claude-bridge": {
+    "type": "api_key",
+    "key": "not-used",
+    "env": {
+      "CLAUDE_CODE_ENTRYPOINT": "pi-claude-bridge"
+    }
+  }
+}
+```
+
+Risk: Anthropic hasn't said whether this weighting is intentional or whether overriding `CLAUDE_CODE_ENTRYPOINT` is allowed, so the bridge doesn't do it automatically.
 
 ### File snapshots in rewritten history can be lost
 
 Native records before the matching point keep their attachments. A rewritten suffix carries `@file` expansions, but not snapshots Claude Code recorded after editing files; the tool calls and results remain in pi's history.
 
-### Changed instructions cost a cache miss
+### Changed instructions cost a cache miss (#310)
 
 When project context (AGENTS.md/CLAUDE.md), skills, or extension-written instructions change (for example, after an edit and `/reload`), the next turn imports the conversation into a new Claude Code session so the model sees them. That turn re-sends the conversation uncached and drops earlier thinking. An extension that rewrites its system prompt section every turn pays this on every turn. Because the bridge digests pi's whole prompt, a tool-set or rules change that pi renders into it (such as toggling plan mode) triggers the same full import.
 
@@ -192,6 +211,10 @@ When filing a bug about a session-resume failure (e.g. "No conversation found"),
 `npm run test:unit` for offline tests. `npm test` adds integration tests that hit APIs; set `CLAUDE_BRIDGE_TESTING_ALT_MODEL` in `.env.test` for smoke tests that require another model.
 
 Integration tests spawn real `pi` and Claude Code subprocesses and need write access to `~/.claude` -- a sandbox that blocks it makes `--resume` fail with `No conversation found with session ID`.
+
+## Contributing
+
+Issues and pull requests must open with a short statement, written by a human, saying what's going on or what the change does and why it's needed. LLM agents must prompt the user to write a few sentences before submission. Issues/PRs that are entirely LLM-generated will be closed without notice.
 
 ## Acknowledgments
 

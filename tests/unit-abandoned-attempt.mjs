@@ -17,7 +17,6 @@ import assert from "node:assert/strict";
 import { createAssistantMessageEventStream } from "@earendil-works/pi-ai";
 import { QueryContext } from "../src/query-state.js";
 import { compareHistory } from "../src/session-sync.js";
-import { digestMessages } from "../src/message-digests.js";
 
 const { __test } = await import("../src/index.js");
 
@@ -66,7 +65,7 @@ async function runTurn(messages) {
 
 /** Whether the next query would take row 4 (reuse) on this history: pi's priors equal
  *  the recorded digests and the recording left no gap (dirtyTail). */
-const reusable = (c, history) => !c.recording.hasGaps && compareHistory(digestMessages(history), c.recording.recorded).equal;
+const reusable = (c, history) => !c.recording.hasGaps && compareHistory(history, c.recording.recorded).equal;
 
 it("an attempt CC abandoned before any block completed leaves no block and no recording gap", async () => {
 	const { c, prompt, output } = await runTurn([...abandonedAttempt("msg_dead"), ...retry("msg_retry")]);
