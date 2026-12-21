@@ -57,6 +57,13 @@ The Mythos rows come from a later run, same options and auth:
   Nothing could bill to Extra Usage, so the cells go in the credits-off column.
 - Date: 2026-11-10
 
+The Opus 5.6 and Sonnet 5.6 rows come from a later run, same options and auth:
+
+- Claude Agent SDK 0.3.321 (bundled Claude Code 2.1.321)
+- Plan: Max, Extra Usage off — the run's rate-limit events report
+  `overageStatus: "rejected"`, `overageDisabledReason: "org_level_disabled"`
+- Date: 2026-12-21
+
 ## Served context windows
 
 Four conditions, each run with the probe above. Values are tokens; `1M` =
@@ -72,6 +79,10 @@ the footnote below the table).
 | `claude-mythos-5-1[1m]`  | —                | —               | 1M               | —               |
 | `claude-fable-5-2`        | —                | —               | 1M               | —               |
 | `claude-fable-5-2[1m]`   | —                | —               | 1M               | —               |
+| `claude-opus-5-6`         | —                | —               | 1M               | —               |
+| `claude-opus-5-6[1m]`    | —                | —               | 1M               | —               |
+| `claude-sonnet-5-6`       | —                | —               | 1M               | —               |
+| `claude-sonnet-5-6[1m]`  | —                | —               | 1M               | —               |
 | `claude-sonnet-5-5`       | 1M               | 1M              | —                | —               |
 | `claude-sonnet-5-5[1m]`  | 1M               | 1M              | —                | —               |
 | `claude-opus-5-5`         | 1M               | 1M              | 1M               | —               |
@@ -98,7 +109,13 @@ Opus 5.5 `.test-output/context-size/max-2026-09-23T13-50-08-107Z.json`,
 Sonnet 5.5 `.test-output/context-size/max-2026-09-28T18-33-28-340Z.json`
 (Pro credits on) and `.test-output/context-size/pro-2026-09-28T18-56-52-762Z.json`
 (Pro credits off), Mythos `.test-output/context-size/max-2026-11-10T19-30-15-749Z.json`
-(Max credits off)
+(Max credits off). The Opus 5.6 and Sonnet 5.6 cells come from a probe with the
+same `query()` options limited to those four ids; its output is quoted in the
+pull request that added them.
+
+Opus 5.6 and Sonnet 5.6 served 1M from both the bare id and `[1m]` on Max with
+credits off, the same shape as Opus 5.5. Pro is not yet measured for either;
+Anthropic documents both with a native 1M window on paid plans.
 
 `—` = not yet tested in that condition. Max-credits-on matched Pro-credits-on
 for every cell tested in both (shown for completeness). Opus 5.5 served 1M from

@@ -2,6 +2,7 @@
 
 ## UNRELEASED
 
+- **Add: Claude Opus 5.6 and Sonnet 5.6 1M context** — `claude-opus-5-6` and `claude-sonnet-5-6` join the 1M list. Both served 1M from the bare id and `[1m]` on Max with Extra Usage off (SDK 0.3.321); before this they registered at 200K, so pi compacted long sessions at a fifth of the window the model serves. Pro is not yet measured (see `diag/CONTEXT-SIZE.md`).
 - **Fix: cut resolution keeps a sibling attachment sharing a parent** — Raised in #327; not seen in real transcripts. Thanks @Oskii.
 - **Fix: no 400 loop when the last turn converts to nothing (#248)** — A rebuilt session whose tail was thinking from another provider, or a reply cut off mid-thought, ended on a placeholder the API rejects, and every retry failed the same way. That turn is now dropped, in the provider and in AskClaude. Thanks @vnetmx.
 - **Add: `provider.disableAllHooks` (#269, #317)** — Stops Claude Code from running your `~/.claude/settings.json` and plugin hooks inside bridge turns, for setups where a pi extension runs them instead. Thanks @novarii and @voiji.
