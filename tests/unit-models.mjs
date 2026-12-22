@@ -176,8 +176,8 @@ describe("applyLongContext", () => {
 		assert.equal(find(registered, "claude-fable-5-1").contextWindow, 1000000);
 	});
 
-	it("leaves unmeasured sonnet-4-5 at 200K", () => {
-		assert.equal(find(applyLongContext(models, PRO), "claude-sonnet-4-5").contextWindow, 200000);
+	it("registers an unmeasured model at 200K, even when pi-ai declares 1M", () => {
+		assert.equal(find(applyLongContext([oneM("claude-future-9")], PRO), "claude-future-9").contextWindow, 200000);
 	});
 
 	it("plan gates only the measured exceptions", () => {
