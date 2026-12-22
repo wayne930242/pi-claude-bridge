@@ -6,7 +6,7 @@
  */
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { applyLongContext, buildModels, claudeCodeModelId, extraUsageByChoice, resolveClaudeCodeRuntimeModel } from "../src/models.js";
+import { applyLongContext, buildModels, claudeCodeModelId, extraUsageByChoice, resolveClaudeCodeRuntimeModel } from "../src/models.ts";
 import { getModels } from "@earendil-works/pi-ai/compat";
 
 const PRO = { plan: "pro", longContextExtraUsage: false };
@@ -81,6 +81,24 @@ describe("MODELS projection", () => {
 		assert.deepEqual(models.map((m) => m.id), ["claude-opus-5", "claude-proxy-x"]);
 	});
 
+	it("fills in Sonnet 5.6 from 5.5 on older catalogs without replacing 5.5", () => {
+		const previous = mockPiAiModel("claude-sonnet-5-5", {
+			name: "Claude Sonnet 5.5", contextWindow: 1000000, maxTokens: 128000,
+			input: ["text", "image"], thinkingLevelMap: { xhigh: "xhigh", max: "max" },
+		});
+		const models = buildModels([previous], { apiCost: true });
+		assert.deepEqual(models.map((m) => m.id), ["claude-sonnet-5-6", "claude-sonnet-5-5"]);
+		assert.deepEqual(models[0], { ...models[1], id: "claude-sonnet-5-6", name: "Claude Sonnet 5.6" });
+		assert.equal(models[1].name, "Claude Sonnet 5.5");
+		assert.equal(find(buildModels([oneM("claude-sonnet-5")]), "claude-sonnet-5-6"), undefined);
+	});
+
+	it("prefers pi-ai's Sonnet 5.6 entry over the fallback", () => {
+		const native = mockPiAiModel("claude-sonnet-5-6", { maxTokens: 256000 });
+		const models = buildModels([oneM("claude-sonnet-5-5"), native]);
+		assert.deepEqual(models.filter((m) => m.id === native.id).map((m) => m.maxTokens), [256000]);
+	});
+
 	it("adds access-gated Mythos models cloned from their Fable siblings", () => {
 		const fable = (id) => mockPiAiModel(id, { contextWindow: 1000000, maxTokens: 128000, thinkingLevelMap: { xhigh: "xhigh", max: "max" } });
 		const models = buildModels([fable("claude-fable-5-1"), fable("claude-fable-5-2"), oneM("claude-opus-5-5")]);
@@ -120,6 +138,13 @@ describe("MODELS projection", () => {
 });
 
 describe("Claude Code runtime policy", () => {
+	it("requests Sonnet 5.6 at 1M by default on every plan", () => {
+		const id = "claude-sonnet-5-6";
+		for (const settings of [PRO, MAX, EXTRA]) {
+			assert.deepEqual(resolveClaudeCodeRuntimeModel({ id }, settings), { cliModelId: `${id}[1m]`, contextWindow: 1000000 });
+		}
+	});
+
 	it("measured-1M ids send [1m] on every plan", () => {
 		for (const id of ["claude-opus-5-6", "claude-opus-5-5", "claude-opus-5", "claude-opus-4-8", "claude-opus-4-7", "claude-fable-5", "claude-fable-5-1", "claude-fable-5-2", "claude-mythos-5-2", "claude-mythos-5-1", "claude-sonnet-5-5", "claude-sonnet-5", "claude-haiku-5-5"]) {
 			assert.deepEqual(resolveClaudeCodeRuntimeModel(oneM(id), PRO), { cliModelId: `${id}[1m]`, contextWindow: 1000000 });
@@ -174,6 +199,17 @@ describe("applyLongContext", () => {
 		assert.equal(find(registered, "claude-opus-5").contextWindow, 1000000);
 		assert.equal(find(registered, "claude-opus-4-7").contextWindow, 1000000);
 		assert.equal(find(registered, "claude-fable-5-1").contextWindow, 1000000);
+	});
+
+	it("registers Sonnet 5.6 from the installed catalog at 1M and keeps its 200K option", () => {
+		const id = "claude-sonnet-5-6";
+		const registered = applyLongContext(models, PRO);
+		assert.equal(find(registered, id)?.name, "Claude Sonnet 5.6 1M");
+		assert.equal(find(registered, id).contextWindow, 1000000);
+		assert.equal(find(registered, "claude-200k-sonnet-5-6")?.contextWindow, 200000);
+		const forced = applyLongContext(models, { ...PRO, forceTwoHundredK: [id] });
+		assert.equal(find(forced, id).contextWindow, 200000);
+		assert.equal(find(forced, "claude-200k-sonnet-5-6"), undefined);
 	});
 
 	it("registers an unmeasured model at 200K, even when pi-ai declares 1M", () => {
