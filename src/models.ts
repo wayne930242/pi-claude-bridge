@@ -1,6 +1,6 @@
 // Model selection + display-order policy for the model picker. The picker is
 // driven by pi-ai's anthropic catalog: models appear (and disappear) with it.
-// The one exception is GATED_MODELS, for access-gated ids pi-ai leaves out.
+// CATALOG_FALLBACKS fills in missing ids only when a matching sibling exists.
 // Extracted from index.ts so tests can import without activating the extension.
 
 const TWO_HUNDRED_K_CONTEXT = 200_000;
@@ -17,21 +17,22 @@ function isDatedAlias(id: string): boolean {
 // it, and pi falls back to a provider's first model when it has no default.
 const FAMILY_ORDER = ["fable", "opus", "sonnet", "haiku", "mythos"];
 
-// Access-gated models pi-ai's catalog leaves out. Anthropic serves Claude Mythos
-// only to approved programs, so pi-ai doesn't list it and the picker would never
-// show it. Each one is cloned from the Fable release it shipped beside, which
-// shares its context window, max output, thinking levels and input types
-// (measured, diag/CONTEXT-SIZE.md). Requests fail on accounts without access.
-// If pi-ai ever lists one, its own entry wins.
-const GATED_MODELS: Record<string, { from: string; name: string }> = {
+const SONNET_5_6 = "claude-sonnet-5-6";
+
+// Prefer native entries. Older pi-ai catalogs have only Sonnet 5.5, whose
+// projected capabilities and prices match 5.6 in pi-ai 1.11.0.
+const CATALOG_FALLBACKS: Record<string, { from: string; name: string }> = {
+	[SONNET_5_6]: { from: "claude-sonnet-5-5", name: "Claude Sonnet 5.6" },
+	// Access-gated Mythos shares its Fable sibling's capabilities (diag/CONTEXT-SIZE.md).
+	// Requests fail on accounts without access.
 	"claude-mythos-5-2": { from: "claude-fable-5-2", name: "Claude Mythos 5.2" },
 	"claude-mythos-5-1": { from: "claude-fable-5-1", name: "Claude Mythos 5.1" },
 };
 
-function withGatedModels<T extends { id: string; [key: string]: any }>(piAiModels: T[]): T[] {
+function withCatalogFallbacks<T extends { id: string }>(piAiModels: T[]): T[] {
 	const listed = new Set(piAiModels.map((m) => m.id));
 	const added: T[] = [];
-	for (const [id, { from, name }] of Object.entries(GATED_MODELS)) {
+	for (const [id, { from, name }] of Object.entries(CATALOG_FALLBACKS)) {
 		const sibling = piAiModels.find((m) => m.id === from);
 		if (listed.has(id) || !sibling) continue;
 		added.push({ ...sibling, id, name });
@@ -57,7 +58,7 @@ function listPrice(cost: any) {
 }
 
 export function buildModels<T extends { id: string; [key: string]: any }>(piAiModels: T[], options: { apiCost?: boolean } = {}) {
-	return withGatedModels(piAiModels)
+	return withCatalogFallbacks(piAiModels)
 		.filter((m) => typeof m.id === "string" && !isDatedAlias(m.id))
 		.sort((a, b) => {
 			const fa = FAMILY_ORDER.indexOf(versionRank(a.id).family);
@@ -119,15 +120,14 @@ function twinId(baseId: string): string {
 //   SDK. Bare ids serve 1M for current models on Pro, but older models and some
 //   Max-plan measurements serve 200K.
 // - An unentitled `[1m]` id is rejected outright (400/429), failing every turn
-//   — worse than serving 200K, so the default is bare id at 200K and only
-//   measured-good ids get `[1m]`.
+//   — worse than serving 200K, so the default for unknown ids is bare at 200K.
 // - The registered contextWindow must match the window the bridge actually
 //   requests, or pi's status bar and compaction threshold misreport.
 // [1m] ids that serve 1M on every plan (sonnet-5-5 measured on Pro with and
 // without Extra Usage; opus-5-6, opus-5-5, fable-5-2, mythos-5-1 and
 // mythos-5-2 on Max).
-// A new model serves 200K until someone measures it (diag/context-size.mjs) and
-// adds it here. Known exception unrelated to long context: fable-5 is not included
+// Only add measured results here (diag/context-size.mjs).
+// Known exception unrelated to long context: fable-5 is not included
 // with Pro account without Extra Usage.
 const MEASURED_ONE_M = new Set([
 	"claude-mythos-5-2",
@@ -169,7 +169,8 @@ export function resolveClaudeCodeRuntimeModel(
 	if (settings.forceTwoHundredK?.includes(modelId)) {
 		return { cliModelId: modelId, contextWindow: TWO_HUNDRED_K_CONTEXT };
 	}
-	if (MEASURED_ONE_M.has(modelId)) {
+	// Sonnet 5.6 defaults to 1M by explicit policy, not a live SDK measurement.
+	if (modelId === SONNET_5_6 || MEASURED_ONE_M.has(modelId)) {
 		return { cliModelId: `${modelId}[1m]`, contextWindow: ONE_M_CONTEXT };
 	}
 	const planGate = PLAN_GATED_ONE_M[modelId];
