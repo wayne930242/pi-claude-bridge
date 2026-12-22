@@ -57,6 +57,14 @@ The Mythos rows come from a later run, same options and auth:
   Nothing could bill to Extra Usage, so the cells go in the credits-off column.
 - Date: 2026-11-10
 
+The Opus 5.6 rows come from a one-off run of the same query and options, without
+a saved report:
+
+- Claude Agent SDK 0.3.321 (bundled Claude Code 2.1.321)
+- Plan: Max, Extra Usage off — the rate-limit event reports
+  `overageStatus: "rejected"`, `overageDisabledReason: "org_level_disabled"`
+- Date: 2026-12-22
+
 ## Served context windows
 
 Four conditions, each run with the probe above. Values are tokens; `1M` =
@@ -74,6 +82,8 @@ the footnote below the table).
 | `claude-fable-5-2[1m]`   | —                | —               | 1M               | —               |
 | `claude-sonnet-5-5`       | 1M               | 1M              | —                | —               |
 | `claude-sonnet-5-5[1m]`  | 1M               | 1M              | —                | —               |
+| `claude-opus-5-6`         | —                | —               | 1M               | —               |
+| `claude-opus-5-6[1m]`    | —                | —               | 1M               | —               |
 | `claude-opus-5-5`         | 1M               | 1M              | 1M               | —               |
 | `claude-opus-5-5[1m]`    | 1M               | 1M              | 1M               | —               |
 | `claude-opus-5`           | 1M               | 1M              | 200K             | —               |

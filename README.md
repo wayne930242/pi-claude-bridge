@@ -29,7 +29,7 @@ The bridge needs pi 1.5.1 or newer.
    pi install npm:pi-claude-bridge
    ```
 2. Log in to Claude Code with your Claude subscription: run `claude auth login`. The bridge uses Claude Code's login, *not* pi's `/login`.
-3. In pi, pick a `claude-bridge/...` model with `/model`, e.g. `claude-bridge/claude-opus-5-5`. **Don't pick the `anthropic/...` models:** those are pi's own Anthropic provider and don't go through Claude Code or your subscription.
+3. In pi, pick a `claude-bridge/...` model with `/model`, e.g. `claude-bridge/claude-opus-5-6`. **Don't pick the `anthropic/...` models:** those are pi's own Anthropic provider and don't go through Claude Code or your subscription.
 
 ### Optional: AskClaude
 
@@ -49,7 +49,7 @@ pi's tools are bridged to Claude Code, but you continue to use pi as usual:
 - Skills are forwarded to Claude Code's system prompt.
 - Steering mid-turn works and reaches Claude at the next tool boundary.
 
-**200K twins:** every model that gets 1M is also listed as a 200K twin with `200k` after `claude-`, e.g. `claude-bridge/claude-200k-opus-5-5`, so one session can run a model at 1M while subagents run it at 200K. A twin sends the bare model id and sets `CLAUDE_CODE_DISABLE_1M_CONTEXT=1`, because Opus 4.7 and 5.5 serve 1M from the bare id alone. Shortcuts such as `opus` never select a twin; name it exactly, or with a partial id containing `200k` (e.g. `200k-opus`).
+**200K twins:** every model that gets 1M is also listed as a 200K twin with `200k` after `claude-`, e.g. `claude-bridge/claude-200k-opus-5-6`, so one session can run a model at 1M while subagents run it at 200K. A twin sends the bare model id and sets `CLAUDE_CODE_DISABLE_1M_CONTEXT=1`, because Opus 4.7 and 5.5 serve 1M from the bare id alone. Shortcuts such as `opus` never select a twin; name it exactly, or with a partial id containing `200k` (e.g. `200k-opus`).
 
 ## Configuration
 

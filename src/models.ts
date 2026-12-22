@@ -124,7 +124,8 @@ function twinId(baseId: string): string {
 // - The registered contextWindow must match the window the bridge actually
 //   requests, or pi's status bar and compaction threshold misreport.
 // [1m] ids that serve 1M on every plan (sonnet-5-5 measured on Pro with and
-// without Extra Usage; opus-5-5, fable-5-2, mythos-5-1 and mythos-5-2 on Max).
+// without Extra Usage; opus-5-6, opus-5-5, fable-5-2, mythos-5-1 and
+// mythos-5-2 on Max).
 // A new model serves 200K until someone measures it (diag/context-size.mjs) and
 // adds it here. Known exception unrelated to long context: fable-5 is not included
 // with Pro account without Extra Usage.
@@ -134,6 +135,7 @@ const MEASURED_ONE_M = new Set([
 	"claude-fable-5",
 	"claude-fable-5-1",
 	"claude-fable-5-2",
+	"claude-opus-5-6",
 	"claude-opus-5-5",
 	"claude-opus-5",
 	"claude-opus-4-8",
