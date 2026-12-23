@@ -445,7 +445,7 @@ async function runIsolatedSummary(
 			options: {
 				cwd,
 				env: traceQueryStart(traceQueryId, { kind: "isolated-summary", callId: traceCallId, model: cliModel }, ccChildEnv({ ...options?.env, ...modelEnv })),
-				settings: { autoMemoryEnabled: false },
+				settings: claudeCodeSettings(),
 				tools: [],
 				strictMcpConfig: true,
 				settingSources: [] as SettingSource[],

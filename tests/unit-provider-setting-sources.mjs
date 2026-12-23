@@ -35,10 +35,18 @@ after(() => {
 	__test.resetSharedSession();
 });
 
+const model = { id: "claude-opus-5-5", name: "claude-opus-5-5", api: "claude-bridge", provider: "claude-bridge", contextWindow: 1000000, maxTokens: 128000, reasoning: true };
+
+function assertPiOwnsCompaction({ settings, env }) {
+	assert.equal(env.DISABLE_AUTO_COMPACT, "1");
+	assert.equal(settings.autoCompactEnabled, false);
+	assert.equal(settings.precomputeCompactionEnabled, false);
+	assert.equal(settings.idleCompaction, false);
+}
+
 it("provider spawn loads no setting sources and keeps its inline settings", async () => {
 	calls = [];
 	__test.resetSharedSession();
-	const model = { id: "claude-opus-5-5", name: "claude-opus-5-5", api: "claude-bridge", provider: "claude-bridge", contextWindow: 1000000, maxTokens: 128000, reasoning: true };
 	const stream = __test.streamClaudeAgentSdk(model, {
 		messages: [{ role: "user", content: "hi", timestamp: Date.now() }],
 	});
@@ -48,4 +56,24 @@ it("provider spawn loads no setting sources and keeps its inline settings", asyn
 	assert.deepEqual(calls[0].settingSources, []);
 	assert.equal(calls[0].permissionMode, "bypassPermissions");
 	assert.equal(calls[0].settings.includeGitInstructions, false);
+	assertPiOwnsCompaction(calls[0]);
+});
+
+it("isolated summaries leave compaction to pi and keep memory off", async () => {
+	calls = [];
+	const stream = __test.isolatedStreamFn(model, { messages: [{ role: "user", content: "summarize", timestamp: 1 }] });
+	await stream.result();
+	assert.equal(calls.length, 1);
+	assert.equal(calls[0].settings.autoMemoryEnabled, false);
+	assertPiOwnsCompaction(calls[0]);
+});
+
+it("AskClaude also leaves compaction to pi", async (t) => {
+	const { __test: ask } = await import("../askclaude/src/index.js");
+	calls = [];
+	ask.setQuery(fakeQuery);
+	t.after(() => ask.setQuery(null));
+	await ask.promptAndWait("hi", "none", new Map(), undefined, { cwd: process.cwd() });
+	assert.equal(calls.length, 1);
+	assertPiOwnsCompaction(calls[0]);
 });

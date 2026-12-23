@@ -5,6 +5,7 @@
 // unparseable file is ignored (error to console.error, empty object returned)
 // so the extension always starts.
 
+import type { Settings } from "@anthropic-ai/claude-agent-sdk";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import { existsSync, readFileSync } from "fs";
 import { join } from "path";
@@ -50,8 +51,15 @@ function tryParseJson(path: string): Partial<Config> {
 	}
 }
 
-export function claudeCodeSettings(provider: Config["provider"] = {}): { autoMemoryEnabled: boolean; disableAllHooks?: true } {
-	return { autoMemoryEnabled: provider.autoMemoryEnabled ?? false, ...(provider.disableAllHooks === true ? { disableAllHooks: true as const } : {}) };
+export function claudeCodeSettings(provider: Config["provider"] = {}) {
+	return {
+		autoMemoryEnabled: provider.autoMemoryEnabled ?? false,
+		...(provider.disableAllHooks === true ? { disableAllHooks: true as const } : {}),
+		// Pi owns both the summary and the point where it replaces history.
+		autoCompactEnabled: false,
+		precomputeCompactionEnabled: false,
+		idleCompaction: false,
+	} satisfies Settings;
 }
 
 export function globalConfigPath(): string {

@@ -25,17 +25,19 @@ function withTempHome(fn) {
 }
 
 describe("claudeCodeSettings", () => {
+	const compaction = { autoCompactEnabled: false, precomputeCompactionEnabled: false, idleCompaction: false };
+
 	it("disables auto-memory by default", () => {
-		assert.deepEqual(claudeCodeSettings(), { autoMemoryEnabled: false });
+		assert.deepEqual(claudeCodeSettings(), { ...compaction, autoMemoryEnabled: false });
 	});
 
 	it("allows auto-memory to be enabled", () => {
-		assert.deepEqual(claudeCodeSettings({ autoMemoryEnabled: true }), { autoMemoryEnabled: true });
+		assert.deepEqual(claudeCodeSettings({ autoMemoryEnabled: true }), { ...compaction, autoMemoryEnabled: true });
 	});
 
 	it("passes disableAllHooks only when it is true", () => {
-		assert.deepEqual(claudeCodeSettings({ disableAllHooks: true }), { autoMemoryEnabled: false, disableAllHooks: true });
-		assert.deepEqual(claudeCodeSettings({ disableAllHooks: false }), { autoMemoryEnabled: false });
+		assert.deepEqual(claudeCodeSettings({ disableAllHooks: true }), { ...compaction, autoMemoryEnabled: false, disableAllHooks: true });
+		assert.deepEqual(claudeCodeSettings({ disableAllHooks: false }), { ...compaction, autoMemoryEnabled: false });
 	});
 });
 

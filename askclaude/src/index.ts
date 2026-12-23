@@ -144,7 +144,13 @@ async function promptAndWait(
 				cwd,
 				env: ccChildEnv(),
 				permissionMode: "bypassPermissions",
-				settings: { autoMemoryEnabled: options.provider?.autoMemoryEnabled ?? false, claudeMdExcludes: CLAUDE_MD_EXCLUDES },
+				settings: {
+					autoMemoryEnabled: options.provider?.autoMemoryEnabled ?? false,
+					claudeMdExcludes: CLAUDE_MD_EXCLUDES,
+					autoCompactEnabled: false,
+					precomputeCompactionEnabled: false,
+					idleCompaction: false,
+				},
 				// skills: [] suppresses Claude Code's own skill listing, a system-reminder naming
 				// every skill under the ~/.claude estate. Pi-side skills arrive via skillsBlock,
 				// which is meant to be the only channel.

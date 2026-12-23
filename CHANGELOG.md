@@ -2,6 +2,7 @@
 
 ## UNRELEASED
 
+- **Fix: pi controls compaction** — The bridge and AskClaude disable Claude Code’s automatic compaction, background summaries and idle compaction.
 - **Add: Sonnet 5.6 defaults to 1M** — The bridge lists `claude-sonnet-5-6` and `claude-200k-sonnet-5-6` even when pi-ai lists Sonnet 5.5 but not 5.6.
 - **Opus 5.6 runs at 1M** — Measured on Max without Extra Usage; it was registered at 200K until measured. Its 200K twin is `claude-200k-opus-5-6`.
 - **Fix: calls to a pi tool by its bare name no longer fail silently** — Claude Code serves pi's tools as `mcp__custom-tools__<name>` and rejects a bare `tower_reply` with a generic "No such tool available", so some runs never found the right name. The system prompt now states the naming rule (one prompt-cache rewrite per session on upgrade), the model's next request names the served tool (a `PostToolBatch` hook, the only one Claude Code fires for such a call), and pi gets a warning. Covered by `tests/unit-served-tool-names.mjs`.
