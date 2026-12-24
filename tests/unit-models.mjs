@@ -81,28 +81,31 @@ describe("MODELS projection", () => {
 		assert.deepEqual(models.map((m) => m.id), ["claude-opus-5", "claude-proxy-x"]);
 	});
 
-	it("fills in Sonnet 5.6 from 5.5 on older catalogs without replacing 5.5", () => {
-		const previous = mockPiAiModel("claude-sonnet-5-5", {
-			name: "Claude Sonnet 5.5", contextWindow: 1000000, maxTokens: 128000,
-			input: ["text", "image"], thinkingLevelMap: { xhigh: "xhigh", max: "max" },
+	for (const [family, label] of [["opus", "Opus"], ["sonnet", "Sonnet"]]) {
+		const [was, id] = [`claude-${family}-5-5`, `claude-${family}-5-6`];
+		it(`fills in ${label} 5.6 from 5.5 on older catalogs without replacing 5.5`, () => {
+			const previous = mockPiAiModel(was, {
+				name: `Claude ${label} 5.5`, contextWindow: 1000000, maxTokens: 128000,
+				input: ["text", "image"], thinkingLevelMap: { xhigh: "xhigh", max: "max" },
+			});
+			const models = buildModels([previous], { apiCost: true });
+			assert.deepEqual(models.map((m) => m.id), [id, was]);
+			assert.deepEqual(models[0], { ...models[1], id, name: `Claude ${label} 5.6` });
+			assert.equal(models[1].name, `Claude ${label} 5.5`);
+			assert.equal(find(buildModels([oneM(`claude-${family}-5`)]), id), undefined);
 		});
-		const models = buildModels([previous], { apiCost: true });
-		assert.deepEqual(models.map((m) => m.id), ["claude-sonnet-5-6", "claude-sonnet-5-5"]);
-		assert.deepEqual(models[0], { ...models[1], id: "claude-sonnet-5-6", name: "Claude Sonnet 5.6" });
-		assert.equal(models[1].name, "Claude Sonnet 5.5");
-		assert.equal(find(buildModels([oneM("claude-sonnet-5")]), "claude-sonnet-5-6"), undefined);
-	});
 
-	it("prefers pi-ai's Sonnet 5.6 entry over the fallback", () => {
-		const native = mockPiAiModel("claude-sonnet-5-6", { maxTokens: 256000 });
-		const models = buildModels([oneM("claude-sonnet-5-5"), native]);
-		assert.deepEqual(models.filter((m) => m.id === native.id).map((m) => m.maxTokens), [256000]);
-	});
+		it(`prefers pi-ai's ${label} 5.6 entry over the fallback`, () => {
+			const native = mockPiAiModel(id, { maxTokens: 256000 });
+			const models = buildModels([oneM(was), native]);
+			assert.deepEqual(models.filter((m) => m.id === id).map((m) => m.maxTokens), [256000]);
+		});
+	}
 
 	it("adds access-gated Mythos models cloned from their Fable siblings", () => {
 		const fable = (id) => mockPiAiModel(id, { contextWindow: 1000000, maxTokens: 128000, thinkingLevelMap: { xhigh: "xhigh", max: "max" } });
 		const models = buildModels([fable("claude-fable-5-1"), fable("claude-fable-5-2"), oneM("claude-opus-5-5")]);
-		assert.deepEqual(models.map((m) => m.id), ["claude-fable-5-2", "claude-fable-5-1", "claude-opus-5-5", "claude-mythos-5-2", "claude-mythos-5-1"]);
+		assert.deepEqual(models.map((m) => m.id), ["claude-fable-5-2", "claude-fable-5-1", "claude-opus-5-6", "claude-opus-5-5", "claude-mythos-5-2", "claude-mythos-5-1"]);
 		const m52 = find(models, "claude-mythos-5-2");
 		assert.equal(m52.name, "Claude Mythos 5.2");
 		assert.equal(m52.contextWindow, 1000000);

@@ -19,9 +19,10 @@ const FAMILY_ORDER = ["fable", "opus", "sonnet", "haiku", "mythos"];
 
 const SONNET_5_6 = "claude-sonnet-5-6";
 
-// Prefer native entries. Older pi-ai catalogs have only Sonnet 5.5, whose
-// projected capabilities and prices match 5.6 in pi-ai 1.11.0.
+// Prefer native entries. Catalogs before pi-ai 1.11.0 have only Opus 5.5 and
+// Sonnet 5.5, whose capabilities and prices match 5.6 there.
 const CATALOG_FALLBACKS: Record<string, { from: string; name: string }> = {
+	"claude-opus-5-6": { from: "claude-opus-5-5", name: "Claude Opus 5.6" },
 	[SONNET_5_6]: { from: "claude-sonnet-5-5", name: "Claude Sonnet 5.6" },
 	// Access-gated Mythos shares its Fable sibling's capabilities (diag/CONTEXT-SIZE.md).
 	// Requests fail on accounts without access.
