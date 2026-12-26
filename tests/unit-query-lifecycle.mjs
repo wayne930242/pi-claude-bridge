@@ -16,7 +16,8 @@ const mod = await import("../src/index.js");
 const { __test } = mod;
 let provider;
 const handlers = {};
-mod.default({ on: (name, fn) => { (handlers[name] ??= []).push(fn); }, registerProvider: (_id, value) => { provider = value; } });
+const offers = [];
+mod.default({ events: { emit(name, data) { if (name === 'claude-bridge:cache-ready') offers.push(data); } }, on: (name, fn) => { (handlers[name] ??= []).push(fn); }, registerProvider: (_id, value) => { provider = value; } });
 const model = provider.models[0];
 const tools = [{ name: "read", description: "read", parameters: { type: "object", properties: {} } }];
 const user = (content) => ({ role: "user", content, timestamp: 1 });
@@ -95,7 +96,7 @@ function fakeQuery({ options, prompt }) {
 		}
 		if (!script.error) {
 			const value = record("assistant", [{ type: "text", text: "answer" }]);
-			yield { type: "assistant", parent_tool_use_id: null, uuid: value.uuid, message: { id: `answer-${id}`, model: model.id, content: value.message.content } };
+			yield { type: "assistant", parent_tool_use_id: null, uuid: value.uuid, message: { id: `answer-${id}`, model: model.id, content: value.message.content, usage: script.usage } };
 		}
 		yield { type: "result", subtype: "success", is_error: Boolean(script.error), result: script.error ?? "answer", session_id: id };
 	})();
@@ -538,6 +539,92 @@ it("an abort cancels a fresh query's wait on a stopping writer", { timeout: 5000
 	calls[0].child.kill("SIGKILL");
 	await calls[0].exited;
 });
+
+const accountFile = join(root, '.claude.json');
+const account = id => writeFileSync(accountFile, JSON.stringify({ oauthAccount: { accountUuid: id } }));
+async function cachedTurn(env) {
+	const ctx = { model, sessionManager: { getSessionId: () => 'pi' } };
+	offers.length = 0;
+	const auto = process.env.PI_SUBAGENT_AUTO_EXIT;
+	delete process.env.PI_SUBAGENT_AUTO_EXIT;
+	try { for (const fn of handlers.agent_start) fn({}, ctx); }
+	finally { if (auto !== undefined) process.env.PI_SUBAGENT_AUTO_EXIT = auto; }
+	scripts.push({ usage: { cache_creation_input_tokens: 52000, input_tokens: 3 } });
+	const ask = user('seed');
+	const answer = await provider.streamSimple(model, { messages: [ask], tools }, { sessionId: 'pi', env }).result();
+	assert.equal(answer.stopReason, 'stop');
+	if (env) return;
+	assert.equal(offers.length, 1, 'real request offered its prefix');
+	return { offer: offers[0], history: [ask, answer] };
+}
+
+it('cache ping cannot redirect a provider override to the default Claude account', async () => {
+	await cachedTurn({ ANTHROPIC_BASE_URL: 'https://example.invalid' });
+	assert.equal(offers.length, 0);
+});
+
+it('cache ping uses a disposable one-turn fork with the same tool list and no transcript writes', async () => {
+	account('a');
+	const { offer } = await cachedTurn();
+	const { options: real, path } = calls[0];
+	const before = readFileSync(path);
+	assert.equal(offer.tokens, 52003);
+	assert.equal(offer.sessionId, 'pi');
+	assert.equal(offer.modelId, model.id);
+	let closed = 0;
+	__test.setQuery(({ options, prompt }) => {
+		assert.equal(typeof prompt, 'string');
+		assert.equal(options.resume, __test.getSharedSession('pi').ccSessionId);
+		assert.equal(options.forkSession, true);
+		assert.equal(options.persistSession, false);
+		assert.equal(options.maxTurns, 1);
+		assert.equal(options.sessionId, undefined);
+		assert.equal(options.resumeSessionAt, undefined);
+		for (const key of ['model','systemPrompt','betas','tools','thinking','effort','settings','settingSources']) assert.deepEqual(options[key], real[key]);
+		assert.deepEqual(Object.keys(options.mcpServers), Object.keys(real.mcpServers));
+		assert.notEqual(options.mcpServers['custom-tools'].instance, real.mcpServers['custom-tools'].instance);
+		return Object.assign((async function* () {
+			yield { type: 'result', subtype: 'success', is_error: false, usage: { cache_read_input_tokens: 52000, cache_creation_input_tokens: 16 } };
+		})(), { close() { closed++; } });
+	});
+	const result = await offer.ping(new AbortController().signal);
+	assert.equal(result?.ok, true);
+	assert.equal(result.cacheRead, 52000);
+	assert.equal(result.cacheWrite, 16);
+	assert.equal(closed, 1);
+	assert.deepEqual(readFileSync(path), before);
+	account('b');
+	assert.equal(await offer.ping(new AbortController().signal), undefined);
+	assert.equal(closed, 1, 'account change must not launch');
+});
+
+it('a real prompt cancels an in-flight ping without waiting and invalidates the old prefix while parked', async () => {
+	rmSync(accountFile, { force: true });
+	const { offer, history } = await cachedTurn();
+	let release, closed = false;
+	const gate = new Promise(resolve => { release = resolve; });
+	__test.setQuery(() => Object.assign((async function* () { await gate; })(), { close() { closed = true; } }));
+	const ping = offer.ping(new AbortController().signal);
+	__test.setQuery(fakeQuery);
+	scripts.push({ tool: true });
+	const next = call([...history, user('read')]);
+	assert.ok(closed);
+	assert.equal((await next.result()).stopReason, 'toolUse');
+	assert.equal(await offer.ping(new AbortController().signal), undefined);
+	release();
+	assert.equal((await ping).ok, false);
+	for (const fn of handlers.session_shutdown) fn({}, { sessionManager: { getSessionId: () => 'pi' } });
+});
+
+for (const event of [{ type: 'rate_limit_event', rate_limit_info: { status: 'rejected' } }, { type: 'system', subtype: 'api_retry' }, { type: 'system', subtype: 'model_refusal_fallback', direction: 'retry' }, { type: 'result', subtype: 'success', is_error: true }]) {
+	it(`cache ping stops at ${event.subtype ?? event.type} without a retry or notification`, async () => {
+		const { offer } = await cachedTurn();
+		let continued = false;
+		__test.setQuery(() => Object.assign((async function* () { yield event; continued = true; })(), { close() {} }));
+		assert.equal((await offer.ping(new AbortController().signal)).ok, false);
+		assert.equal(continued, false);
+	});
+}
 
 // A rejection the provider surfaces must kill the process, so these scenarios run in a
 // child. `before` runs ahead of the turn; `sessionId` is the expression the fake query reports.

@@ -9,6 +9,7 @@ import { appendFileSync, mkdirSync, readFileSync, realpathSync, statSync } from 
 import { dirname } from "path";
 import { PROVIDER_ID, messageContentToText } from "./convert.js";
 import { QueryProcess } from "./query-process.js";
+import { beginCacheTurn, cacheTouched, forgetCache, offerCache, startCacheRun } from "./cache-warm.js";
 import { readTranscript, recordedToolResults, resolveRecordingCut, savePrefixSession } from "./session-transcript.js";
 import { debugLogPath, diagLogPath } from "./log-paths.js";
 import { applyLongContext, buildModels, extraUsageByChoice, type LongContextSettings, resolveClaudeCodeRuntimeModel } from "./models.js";
@@ -717,6 +718,7 @@ function syncSharedSession(
 
 // The SDK's query(), or a test double (see setQuery).
 let queryImpl: typeof query = query;
+const launchCacheQuery: typeof query = (args) => queryImpl(args);
 
 // @internal
 export const __test = {
@@ -1009,6 +1011,7 @@ function sessionTag(piSessionId: string | null | undefined): string {
 // The counter mapping lives in usage.ts; the debug line is this side's job, so every
 // call site logs the same way rather than three times over.
 function recordUsage(output: AssistantMessage, usage: SdkUsage, model: Model<any>, piSessionId: string | null): void {
+	if ((usage.cache_read_input_tokens || usage.cache_creation_input_tokens) && !cacheTouched.has(output)) cacheTouched.set(output, Date.now());
 	const { cachePct, reasoning } = updateUsage(output, usage, model);
 	const reasoningText = reasoning == null ? "" : ` reasoning=${reasoning}`;
 	debug(`usage: in=${output.usage.input} out=${output.usage.output} cacheRead=${output.usage.cacheRead} cacheWrite=${output.usage.cacheWrite} total=${output.usage.totalTokens}${reasoningText} cachePct=${cachePct}% model=${model.id} ${sessionTag(piSessionId)}`);
@@ -2174,6 +2177,7 @@ function streamClaudeAgentSdk(model: Model<any>, context: Context, options?: Sim
 	const systemPromptText = withServedToolNamesRule(context.systemPrompt, mcpTools.length > 0);
 
 	queryCtx.piSessionId = options?.sessionId ?? null;
+	const cacheTurn = beginCacheTurn(queryCtx.piSessionId, model.contextWindow, options?.env);
 	queryCtx.resetTurnState(model);
 	claimCurrentPiStream(stream, "fresh-query", queryCtx, options);
 	activeQueryContexts.add(queryCtx);
@@ -2503,6 +2507,9 @@ function streamClaudeAgentSdk(model: Model<any>, context: Context, options?: Sim
 				if (wasAborted) return failQuery(new Error("Operation aborted"));
 				queryCtx.activeQuery = null;
 				activeQueryContexts.delete(queryCtx);
+				if (cacheTurn && queryCtx.sawResult && queryCtx.currentPiStream && queryCtx.turnOutput && !queryCtx.historyStale) {
+					offerCache(cacheTurn, queryCtx.turnOutput, syncResult.targetSessionId, queryOptions, mcpTools, launchCacheQuery);
+				}
 				finalizeCurrentStream(queryCtx);
 				traceEvent("query-end", { queryId: traceQueryId, outcome: "complete", ccSession: syncResult.targetSessionId });
 			}, failQuery)
@@ -2604,9 +2611,11 @@ export default function (pi: ExtensionAPI) {
 	// nothing to record here. agent_start still clears a stale tool rejection: a
 	// terminating tool can end the previous run without consuming its rejection (#218).
 	pi.on("agent_start", (_event, ctx) => {
+		startCacheRun(ctx.sessionManager.getSessionId(), pi.events);
 		rejectedToolCalls.delete(ctx.sessionManager.getSessionId());
 	});
 	pi.on("session_shutdown", (_event, ctx) => {
+		forgetCache(ctx.sessionManager.getSessionId());
 		forgetSessionCwd(ctx.sessionManager.getSessionId());
 		closeSessionQueries(ctx.sessionManager.getSessionId());
 		clearSession("session_shutdown");

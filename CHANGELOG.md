@@ -2,6 +2,7 @@
 
 ## UNRELEASED
 
+- **Add: prompt cache refresh** — Idle policies can use `claude-bridge:cache-ready` to refresh a 1M session’s cache without adding a message to the conversation.
 - **Fix: pi controls compaction** — The bridge and AskClaude disable Claude Code’s automatic compaction, background summaries and idle compaction.
 - **Add: Sonnet 5.6 defaults to 1M** — The bridge lists `claude-sonnet-5-6` and `claude-200k-sonnet-5-6` even when pi-ai lists Sonnet 5.5 but not 5.6.
 - **Add: Opus 5.6 on older pi** — The bridge lists `claude-opus-5-6` and its 200K twin also when pi-ai (before 1.11.0) lists only Opus 5.5.

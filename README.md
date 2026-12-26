@@ -145,6 +145,14 @@ For extension authors, how the bridge forwards pi's prompt, reports plan usage, 
 
 The bridge forwards pi's system prompt (after Claude Code's own, unless `systemPromptPreset` is `false`) and messages whole, as pi renders them, so any injection route pi honors reaches Claude Code -- `before_agent_start` (`message`, `systemPrompt`, `systemPromptOptions.sections`), `context` / `context_with_system` edits, and `--append-system-prompt` alike.
 
+### Refreshing the prompt cache
+
+After a successful 1M turn that read or wrote the prompt cache with strict MCP configuration and no per-request environment overrides, the bridge emits `claude-bridge:cache-ready` on `pi.events` with `{ v: 1, sessionId, modelId, at, tokens, ping }`.
+`at` is the cache access time in Unix milliseconds and `tokens` counts the prompt, including cached tokens.
+An idle policy can call `await ping(signal)` with an `AbortSignal` to send one short request in a disposable fork without running tools or adding messages.
+It returns `{ ok, cacheRead, cacheWrite, at }`, or `undefined` if the request could not start, for example after an account change.
+A new foreground turn cancels the request.
+
 ### Plan usage for footers and quota extensions
 
 The bridge does not show plan usage itself. Claude Code sends a `rate_limit_event` when a usage window changes, and the bridge passes it to pi's `after_provider_response` event as `anthropic-ratelimit-unified-*` headers, using the Anthropic API's names (for example `anthropic-ratelimit-unified-5h-utilization`).
