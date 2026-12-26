@@ -48,11 +48,11 @@ export function startCacheRun(id: string, events: ExtensionAPI["events"]) {
 // parked query never publishes one: only a successful final result can do so.
 export function beginCacheTurn(id: string | null, window: number, env?: Record<string, string>) {
 	const run = id && runs.get(id);
-	if (!run) return;
+	if (!run) return undefined;
 	run.current?.abort();
 	// Per-request env may select a different endpoint or account. Neither keep
 	// those credentials around nor silently switch to the process defaults.
-	if (window !== 1_000_000 || (env && Object.keys(env).length)) return;
+	if (window !== 1_000_000 || (env && Object.keys(env).length)) return undefined;
 	const lease = run.current = new AbortController();
 	return { sessionId: id, signal: lease.signal, events: run.events, account: accountMark() };
 }
@@ -78,7 +78,7 @@ export function offerCache(turn: Turn, output: AssistantMessage, resume: string,
 	}));
 	let busy = false;
 	async function ping(signal: AbortSignal) {
-		if (busy || signal.aborted || turn.signal.aborted || accountMark() !== turn.account) return;
+		if (busy || signal.aborted || turn.signal.aborted || accountMark() !== turn.account) return undefined;
 		busy = true;
 		try {
 			return await refresh(launch, AbortSignal.any([turn.signal, signal, AbortSignal.timeout(60_000)]), {
