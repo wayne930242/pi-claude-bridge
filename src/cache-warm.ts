@@ -31,6 +31,14 @@ export function forgetCache(id: string) {
 	runs.delete(id);
 }
 
+/** Offer nothing for the turn in progress: its cache expires before a ping, or a ping would be billed. */
+export function withholdCache(id: string | null) {
+	if (id) runs.get(id)?.current?.abort();
+}
+
+/** Extra Usage pays, whether a used-up plan window sent the request there or it was billed there anyway. */
+export const billedExtra = (info?: { isUsingOverage?: boolean; overageInUse?: boolean }) => info?.isUsingOverage === true || info?.overageInUse === true;
+
 export function startCacheRun(id: string, events: ExtensionAPI["events"]) {
 	forgetCache(id);
 	if (events && process.env.PI_SUBAGENT_AUTO_EXIT !== "1") runs.set(id, { events });
@@ -98,7 +106,7 @@ async function refresh(launch: typeof query, signal: AbortSignal, options: Optio
 		signal.addEventListener("abort", close, { once: true });
 		for await (const message of child) {
 			if (signal.aborted || (message.type === "system" && (message.subtype === "api_retry" || message.subtype === "model_refusal_fallback"))
-				|| (message.type === "rate_limit_event" && message.rate_limit_info.status === "rejected")) {
+				|| (message.type === "rate_limit_event" && (message.rate_limit_info.status === "rejected" || billedExtra(message.rate_limit_info)))) {
 				close();
 				break;
 			}

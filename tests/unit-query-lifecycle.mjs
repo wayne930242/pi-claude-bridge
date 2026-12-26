@@ -95,6 +95,7 @@ function fakeQuery({ options, prompt }) {
 			if (stopped) return;
 		}
 		if (!script.error) {
+			if (script.limit) yield { type: "rate_limit_event", rate_limit_info: script.limit };
 			const value = record("assistant", [{ type: "text", text: "answer" }]);
 			yield { type: "assistant", parent_tool_use_id: null, uuid: value.uuid, message: { id: `answer-${id}`, model: model.id, content: value.message.content, usage: script.usage } };
 		}
@@ -542,24 +543,33 @@ it("an abort cancels a fresh query's wait on a stopping writer", { timeout: 5000
 
 const accountFile = join(root, '.claude.json');
 const account = id => writeFileSync(accountFile, JSON.stringify({ oauthAccount: { accountUuid: id } }));
-async function cachedTurn(env) {
+async function cachedTurn(env, script) {
 	const ctx = { model, sessionManager: { getSessionId: () => 'pi' } };
 	offers.length = 0;
 	const auto = process.env.PI_SUBAGENT_AUTO_EXIT;
 	delete process.env.PI_SUBAGENT_AUTO_EXIT;
 	try { for (const fn of handlers.agent_start) fn({}, ctx); }
 	finally { if (auto !== undefined) process.env.PI_SUBAGENT_AUTO_EXIT = auto; }
-	scripts.push({ usage: { cache_creation_input_tokens: 52000, input_tokens: 3 } });
+	scripts.push({ usage: { cache_creation_input_tokens: 52000, input_tokens: 3 }, ...script });
 	const ask = user('seed');
 	const answer = await provider.streamSimple(model, { messages: [ask], tools }, { sessionId: 'pi', env }).result();
 	assert.equal(answer.stopReason, 'stop');
-	if (env) return;
+	if (env || script) return;
 	assert.equal(offers.length, 1, 'real request offered its prefix');
 	return { offer: offers[0], history: [ask, answer] };
 }
 
 it('cache ping cannot redirect a provider override to the default Claude account', async () => {
 	await cachedTurn({ ANTHROPIC_BASE_URL: 'https://example.invalid' });
+	assert.equal(offers.length, 0);
+});
+
+for (const [name, script] of Object.entries({
+	'its cache lives 5 minutes': { usage: { cache_creation_input_tokens: 52000, cache_creation: { ephemeral_5m_input_tokens: 52000, ephemeral_1h_input_tokens: 0 } } },
+	'the plan window is used up': { limit: { status: 'rejected', isUsingOverage: true } },
+	'it was billed to Extra Usage': { limit: { status: 'allowed', overageInUse: true } },
+})) it(`a turn offers no prefix when ${name}`, async () => {
+	await cachedTurn(undefined, script);
 	assert.equal(offers.length, 0);
 });
 
@@ -616,7 +626,7 @@ it('a real prompt cancels an in-flight ping without waiting and invalidates the 
 	for (const fn of handlers.session_shutdown) fn({}, { sessionManager: { getSessionId: () => 'pi' } });
 });
 
-for (const event of [{ type: 'rate_limit_event', rate_limit_info: { status: 'rejected' } }, { type: 'system', subtype: 'api_retry' }, { type: 'system', subtype: 'model_refusal_fallback', direction: 'retry' }, { type: 'result', subtype: 'success', is_error: true }]) {
+for (const event of [{ type: 'rate_limit_event', rate_limit_info: { status: 'rejected' } }, { type: 'rate_limit_event', rate_limit_info: { status: 'allowed', overageInUse: true } }, { type: 'system', subtype: 'api_retry' }, { type: 'system', subtype: 'model_refusal_fallback', direction: 'retry' }, { type: 'result', subtype: 'success', is_error: true }]) {
 	it(`cache ping stops at ${event.subtype ?? event.type} without a retry or notification`, async () => {
 		const { offer } = await cachedTurn();
 		let continued = false;

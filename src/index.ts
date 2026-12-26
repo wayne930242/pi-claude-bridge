@@ -9,7 +9,7 @@ import { appendFileSync, mkdirSync, readFileSync, realpathSync, statSync } from 
 import { dirname } from "path";
 import { PROVIDER_ID, messageContentToText } from "./convert.js";
 import { QueryProcess } from "./query-process.js";
-import { beginCacheTurn, cacheTouched, forgetCache, offerCache, startCacheRun } from "./cache-warm.js";
+import { beginCacheTurn, billedExtra, cacheTouched, forgetCache, offerCache, startCacheRun, withholdCache } from "./cache-warm.js";
 import { readTranscript, recordedToolResults, resolveRecordingCut, savePrefixSession } from "./session-transcript.js";
 import { debugLogPath, diagLogPath } from "./log-paths.js";
 import { applyLongContext, buildModels, extraUsageByChoice, type LongContextSettings, resolveClaudeCodeRuntimeModel } from "./models.js";
@@ -1012,6 +1012,7 @@ function sessionTag(piSessionId: string | null | undefined): string {
 // call site logs the same way rather than three times over.
 function recordUsage(output: AssistantMessage, usage: SdkUsage, model: Model<any>, piSessionId: string | null): void {
 	if ((usage.cache_read_input_tokens || usage.cache_creation_input_tokens) && !cacheTouched.has(output)) cacheTouched.set(output, Date.now());
+	if (usage.cache_creation?.ephemeral_5m_input_tokens) withholdCache(piSessionId);
 	const { cachePct, reasoning } = updateUsage(output, usage, model);
 	const reasoningText = reasoning == null ? "" : ` reasoning=${reasoning}`;
 	debug(`usage: in=${output.usage.input} out=${output.usage.output} cacheRead=${output.usage.cacheRead} cacheWrite=${output.usage.cacheWrite} total=${output.usage.totalTokens}${reasoningText} cachePct=${cachePct}% model=${model.id} ${sessionTag(piSessionId)}`);
@@ -1717,6 +1718,7 @@ async function consumeQuery(
 			const info = message.rate_limit_info;
 			debug("consumeQuery: rate_limit_event", JSON.stringify(info).slice(0, 300));
 			if (info) queryCtx.heldRateLimit = info;
+			if (billedExtra(info)) withholdCache(queryCtx.piSessionId);
 			await reportHeldRateLimit(queryCtx, model);
 			if (wasAborted() || queryCtx.discarded) break;
 			// CC sets isUsingOverage only when a rejected plan window is served from Extra
